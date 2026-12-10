@@ -17,12 +17,14 @@ This runs in the container rather than the Worker: a big feed (Radiolab is about
 5 MB) takes far longer to parse than the Worker's CPU budget allows.
 """
 
+import codecs
 import html
 import re
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin
+from xml.parsers import expat
 
 DESCRIPTION_LIMIT = 500
 
@@ -32,7 +34,10 @@ CONTENT = "{http://purl.org/rss/1.0/modules/content/}"
 MEDIA = "{http://search.yahoo.com/mrss/}"
 XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
 
-_TAGS = re.compile(r"<[^>]+>")
+# [^<>], not [^>]: an unclosed "<" must not rescan to the end from every later
+# "<", which made a long run of them quadratic.
+_TAGS = re.compile(r"<[^<>]*>")
+_DECLARATION = re.compile(rb"^(\xef\xbb\xbf)?\s*<\?xml\b[^>]*?\bencoding\s*=\s*[\"']([^\"']*)[\"']")
 _SPACE = re.compile(r"\s+")
 
 
@@ -46,10 +51,11 @@ def parse_feed(xml: bytes, count: int, url: str = "", base: str | None = None) -
     ``url`` is the requested feed URL, reported as ``feed.url``. ``base``, the URL
     the feed was actually served from, resolves relative URLs; it defaults to ``url``.
     """
-    _reject_entity_declarations(xml)
+    document = _expat_input(xml)
+    _reject_entity_declarations(document)
     try:
-        root = ET.fromstring(xml)
-    except ET.ParseError as exc:
+        root = ET.fromstring(document)
+    except (ET.ParseError, ValueError) as exc:
         raise FeedError(f"Feed is not valid XML: {exc}") from None
 
     root_base = _base(root, url if base is None else base)
@@ -68,14 +74,62 @@ def parse_feed(xml: bytes, count: int, url: str = "", base: str | None = None) -
     return {"status": "ok", "feed": feed, "items": _newest_first(items)[:count]}
 
 
-def _reject_entity_declarations(xml: bytes) -> None:
-    # Podcast feeds never need a DTD. expat already caps entity expansion, but
-    # refusing declared entities outright keeps a hostile feed from costing
-    # anything at all to parse.
-    root_start = re.search(rb"<(?![?!])", xml)
-    prolog = xml[: root_start.start()] if root_start else xml
-    if b"<!ENTITY" in prolog:
+def _expat_input(xml: bytes) -> bytes | str:
+    """The document in a form expat reads.
+
+    expat handles UTF-8, UTF-16, Latin-1 and ASCII itself, but refuses multi-byte
+    encodings such as Shift_JIS, GB2312, Big5 and EUC-KR, which real CJK feeds
+    declare. Those are decoded here and handed over as text, the declaration
+    relabelled UTF-8 so expat doesn't apply the encoding a second time.
+    """
+    declared = _DECLARATION.match(xml)
+    if not declared:
+        return xml
+    name = declared[2].decode("ascii", "replace").strip()
+    try:
+        codec = codecs.lookup(name).name
+    except LookupError:
+        raise FeedError(f"Feed declares an unknown encoding: {name!r}") from None
+    if codec in {"utf-8", "utf-16", "utf-16-le", "utf-16-be", "latin-1", "iso8859-1", "ascii"}:
+        return xml
+    # The declaration is ASCII, and so is this part of every such encoding.
+    relabelled = xml[: declared.start(2)] + b"UTF-8" + xml[declared.end(2) :]
+    try:
+        return relabelled.decode(codec)
+    except UnicodeDecodeError as exc:
+        raise FeedError(f"Feed is not valid {name}: {exc}") from None
+
+
+class _PrologEnd(Exception):
+    pass
+
+
+def _reject_entity_declarations(document: bytes | str) -> None:
+    """Refuse a feed whose DTD declares entities, before building any tree.
+
+    Podcast feeds never need them, and expat only caps expansion at 100x, which
+    still let a 25 MB feed grow to gigabytes. expat reads the prolog itself, so a
+    comment, a processing instruction or UTF-16 can't hide a declaration. A
+    DOCTYPE without entities (old RSS 0.91 feeds name Netscape's DTD) is fine.
+    """
+
+    def entity(*_):
         raise FeedError("Feed declares XML entities, which are not supported")
+
+    def root(*_):
+        raise _PrologEnd
+
+    parser = expat.ParserCreate()
+    parser.EntityDeclHandler = entity
+    parser.StartElementHandler = root
+    try:
+        parser.Parse(document, True)
+    except FeedError:
+        raise
+    except (_PrologEnd, expat.ExpatError, ValueError):
+        # The root element means the prolog is over; anything malformed is
+        # reported by the real parse.
+        return
 
 
 def _text(element, path: str) -> str:
@@ -87,13 +141,22 @@ def _base(element, inherited: str) -> str:
     """The base URL in effect inside ``element``: its own xml:base, if any, resolved
     against the base it inherits."""
     own = element.get(XML_BASE) if element is not None else None
-    return urljoin(inherited, own.strip()) if own else inherited
+    return _join(inherited, own.strip()) if own else inherited
+
+
+def _join(base: str, value: str) -> str:
+    # urljoin raises on a malformed IPv6 host ("http://[oops"); one bad link
+    # must not fail the whole feed, so it's kept as written.
+    try:
+        return urljoin(base, value)
+    except ValueError:
+        return value
 
 
 def _resolve(value: str, base: str, element=None) -> str:
     """Resolve a possibly relative URL taken from ``element`` (text or attribute)."""
     base = _base(element, base)
-    return urljoin(base, value) if value and base else value
+    return _join(base, value) if value and base else value
 
 
 def _url_text(element, path: str, base: str) -> str:
@@ -128,15 +191,21 @@ def _date(value: str) -> tuple[str, datetime | None]:
             return value, None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
-    parsed = parsed.astimezone(UTC)
+    try:
+        parsed = parsed.astimezone(UTC)
+    except OverflowError:
+        # 0001-01-01T00:00+01:00 or 9999-12-31T23:59-01:00 leave datetime's range.
+        return value, None
     return parsed.strftime("%Y-%m-%dT%H:%M:%SZ"), parsed
 
 
 def _duration(value: str) -> int | str:
     value = value.strip()
-    if value.isdigit():
-        return int(value)
     try:
+        # isdigit() accepts "²", which int() rejects, and int() refuses more than
+        # 4300 digits.
+        if value.isdigit():
+            return int(value)
         return int(float(value))
     except (ValueError, OverflowError):
         return value

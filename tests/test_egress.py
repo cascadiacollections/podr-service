@@ -35,6 +35,8 @@ BLOCKED = {
     "ipv4-mapped loopback": "::ffff:127.0.0.1",
     "ipv4-mapped metadata": "::ffff:169.254.169.254",
     "nat64 loopback": "64:ff9b::7f00:1",
+    "ipv4-compatible loopback": "::127.0.0.1",
+    "siit loopback": "::ffff:0:127.0.0.1",
 }
 
 

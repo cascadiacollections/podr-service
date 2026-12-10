@@ -248,3 +248,75 @@ def test_future_dates_sort_as_now_but_keep_their_pubdate():
     # instead of ranking by how far ahead they claim to be.
     assert [i["guid"] for i in items] == ["typo", "far-typo", "recent", "older"]
     assert items[1]["pubDate"] == "2100-01-01T00:00:00Z"
+
+
+@pytest.mark.parametrize("duration", ["²", "³", "9" * 5000])
+def test_durations_int_cannot_read_are_kept_as_written(duration):
+    xml = rss(item("a", extra=f"<itunes:duration>{duration}</itunes:duration>"))
+    assert parse_feed(xml, 10)["items"][0]["enclosure"]["duration"] == duration
+
+
+def test_a_malformed_ipv6_url_is_kept_rather_than_failing_the_feed():
+    xml = rss(
+        item(
+            "a", extra='<link>http://[oops</link><enclosure url="http://[::1" type="audio/mpeg"/>'
+        ),
+        channel="<title>Show</title><link>http://[bad</link>",
+    )
+    parsed = parse_feed(xml, 10, url="https://example.com/feed.xml")
+    assert parsed["feed"]["link"] == "http://[bad"
+    assert parsed["items"][0]["enclosure"]["link"] == "http://[::1"
+
+
+@pytest.mark.parametrize("date", ["0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"])
+def test_dates_outside_datetime_range_after_utc_are_kept_as_written(date):
+    assert parse_feed(rss(item("a", date=date)), 10)["items"][0]["pubDate"] == date
+
+
+@pytest.mark.parametrize("encoding", ["Shift_JIS", "GB2312", "Big5", "EUC-KR"])
+def test_multibyte_encodings_are_decoded(encoding):
+    title = {"Shift_JIS": "日本語", "GB2312": "中文", "Big5": "中文", "EUC-KR": "한국어"}[encoding]
+    xml = (
+        f'<?xml version="1.0" encoding="{encoding}"?>\n'
+        f"<rss><channel><title>{title}</title></channel></rss>"
+    )
+    assert parse_feed(xml.encode(encoding), 10)["feed"]["title"] == title
+
+
+def test_an_unknown_encoding_is_a_feed_error():
+    with pytest.raises(FeedError, match="unknown encoding"):
+        parse_feed(b'<?xml version="1.0" encoding="UTFi8"?><rss><channel/></rss>', 10)
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [b"<!-- <x> -->", b"<?pi <x> ?>"],
+)
+def test_entity_declarations_hidden_behind_a_comment_or_pi_are_rejected(prefix):
+    xml = (
+        prefix
+        + b'<!DOCTYPE rss [<!ENTITY a "hello">]><rss><channel><title>&a;</title></channel></rss>'
+    )
+    with pytest.raises(FeedError, match="entities"):
+        parse_feed(xml, 10)
+
+
+def test_entity_declarations_in_utf16_are_rejected():
+    xml = (
+        '<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE rss [<!ENTITY a "hello">]>'
+        "<rss><channel><title>&a;</title></channel></rss>"
+    )
+    with pytest.raises(FeedError, match="entities"):
+        parse_feed(xml.encode("utf-16"), 10)
+
+
+def test_a_doctype_without_entities_still_parses():
+    xml = b'<!DOCTYPE rss PUBLIC "-//Netscape Communications//DTD RSS 0.91//EN" "http://my.netscape.com/publish/formats/rss-0.91.dtd"><rss><channel><title>Old</title></channel></rss>'
+    assert parse_feed(xml, 10)["feed"]["title"] == "Old"
+
+
+def test_unclosed_angle_brackets_in_a_description_strip_in_linear_time():
+    xml = rss(item("a", extra="<description><![CDATA[" + "<" * 200_000 + "]]></description>"))
+    start = time.perf_counter()
+    parse_feed(xml, 10)
+    assert time.perf_counter() - start < 2

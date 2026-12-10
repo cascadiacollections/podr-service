@@ -34,7 +34,9 @@ PERMANENT_REDIRECTS = {301, 308}
 UPSTREAM_TIMEOUT = httpx.Timeout(30, connect=10)
 FEED_DEADLINE = 40
 BLOCKED_MESSAGE = "URL is not allowed"
-_MAX_AGE = re.compile(r"(?:^|,)\s*(s-maxage|max-age)\s*=\s*\"?(\d+)", re.I)
+# [0-9]{1,10}: \d also matches other scripts' digits, and int() refuses more
+# than 4300 of them.
+_MAX_AGE = re.compile(r"(?:^|,)\s*(s-maxage|max-age)\s*=\s*\"?([0-9]{1,10})(?![0-9])", re.I)
 
 
 @asynccontextmanager
@@ -79,9 +81,13 @@ def upstream_headers(upstream: httpx.Response) -> dict[str, str]:
     the XML, not the JSON this route returns.
     """
     headers = {}
+    # The raw bytes, read as Latin-1: httpx decodes header values as UTF-8, and a
+    # UTF-8 ETag then failed Starlette's Latin-1 encoding (a 500) or came back
+    # changed, so the next conditional GET never matched.
+    raw = {name.lower(): value for name, value in upstream.headers.raw}
     for name in ("etag", "last-modified"):
-        if value := upstream.headers.get(name):
-            headers[f"X-Upstream-{name.title()}"] = value
+        if value := raw.get(name.encode()):
+            headers[f"X-Upstream-{name.title()}"] = value.decode("latin-1")
     max_age = upstream_max_age(upstream.headers.get("cache-control", ""))
     if max_age is not None:
         headers["X-Upstream-Max-Age"] = str(max_age)

@@ -315,3 +315,15 @@ async def test_rss_stops_reading_at_first_episode(harness):
 
     harness.upstream.return_value = httpx.Response(200, stream=Feed())
     assert await harness.service.rss_description("https://feed.test/rss") == "Channel summary"
+
+
+async def test_rss_description_with_unclosed_tags_is_linear(harness):
+    body = (
+        "<rss><channel>"
+        + "<description>" * 20_000
+        + "<itunes:summary>Found</itunes:summary></channel>"
+    )
+    harness.upstream.return_value = httpx.Response(200, text=body)
+    start = time.perf_counter()
+    assert await harness.service.rss_description("https://feed.test/slow") == "Found"
+    assert time.perf_counter() - start < 1

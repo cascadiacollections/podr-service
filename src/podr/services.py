@@ -3,7 +3,6 @@
 import asyncio
 import hashlib
 import logging
-import re
 import time
 from datetime import UTC, datetime
 from urllib.parse import quote, urlencode
@@ -129,9 +128,12 @@ class Podcasts:
             response, _ = await self.upstream.get(url, TTL_DETAIL, header_only=True, breaker=False)
             channel = response.body.split("<item>", 1)[0]
             for tag in ("itunes:summary", "description"):
-                match = re.search(rf"<{tag}>(.*?)</{tag}>", channel, re.S)
-                if match:
-                    value = match[1]
+                # find(), not a lazy regex: with no closing tag the regex
+                # rescanned to the end from every opening one.
+                start = channel.find(f"<{tag}>")
+                end = channel.find(f"</{tag}>", start) if start != -1 else -1
+                if end != -1:
+                    value = channel[start + len(tag) + 2 : end]
                     if value.startswith("<![CDATA[") and value.endswith("]]>"):
                         value = value[9:-3]
                     if value.strip():
