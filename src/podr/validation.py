@@ -71,7 +71,10 @@ def feed_url(value: str | None) -> str:
         raise APIError("Missing required query parameter: rss_url")
     if len(value) > 2048:
         raise APIError("rss_url exceeds maximum length of 2048 characters")
-    parts = urlsplit(value)
+    try:
+        parts = urlsplit(value)
+    except ValueError:  # a malformed IPv6 host, such as "http://[oops/feed.xml"
+        raise APIError("rss_url must be an absolute http(s) URL") from None
     if parts.scheme not in {"http", "https"} or not parts.hostname:
         raise APIError("rss_url must be an absolute http(s) URL")
     return value

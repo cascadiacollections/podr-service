@@ -169,3 +169,20 @@ def test_upstream_max_age(cache_control, expected):
     from container_src.main import upstream_max_age
 
     assert upstream_max_age(cache_control) == expected
+
+
+def test_upstream_max_age_ignores_runaway_and_non_ascii_digits():
+    from container_src.main import upstream_max_age
+
+    assert upstream_max_age("max-age=" + "9" * 5000) is None
+    assert upstream_max_age("max-age=٣٠٠") is None
+
+
+def test_upstream_validators_keep_their_bytes():
+    from container_src.main import upstream_headers
+
+    etag = '"café’"'.encode()
+    response = httpx.Response(200, headers=[(b"etag", etag), (b"last-modified", b"Wed, 10 Dec 2026 00:00:00 GMT")])
+    headers = upstream_headers(response)
+    assert headers["X-Upstream-Etag"].encode("latin-1") == etag
+    assert headers["X-Upstream-Last-Modified"] == "Wed, 10 Dec 2026 00:00:00 GMT"

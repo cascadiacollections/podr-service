@@ -83,7 +83,7 @@ async def test_feed_is_cached(harness):
 
 @pytest.mark.parametrize(
     "params",
-    [{}, {"rss_url": ""}, {"rss_url": "ftp://x/feed"}, {"rss_url": "/relative.xml"}],
+    [{}, {"rss_url": ""}, {"rss_url": "ftp://x/feed"}, {"rss_url": "/relative.xml"}, {"rss_url": "http://[oops/feed.xml"}],
 )
 async def test_feed_rejects_bad_urls(harness, params):
     response = await harness.client.get("/feed", params=params)
