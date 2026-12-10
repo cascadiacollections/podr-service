@@ -182,7 +182,9 @@ def test_upstream_validators_keep_their_bytes():
     from container_src.main import upstream_headers
 
     etag = '"café’"'.encode()
-    response = httpx.Response(200, headers=[(b"etag", etag), (b"last-modified", b"Wed, 10 Dec 2026 00:00:00 GMT")])
+    response = httpx.Response(
+        200, headers=[(b"etag", etag), (b"last-modified", b"Wed, 10 Dec 2026 00:00:00 GMT")]
+    )
     headers = upstream_headers(response)
     assert headers["X-Upstream-Etag"].encode("latin-1") == etag
     assert headers["X-Upstream-Last-Modified"] == "Wed, 10 Dec 2026 00:00:00 GMT"

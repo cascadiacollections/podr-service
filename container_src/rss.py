@@ -21,10 +21,10 @@ import codecs
 import html
 import re
 import xml.etree.ElementTree as ET
-from xml.parsers import expat
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin
+from xml.parsers import expat
 
 DESCRIPTION_LIMIT = 500
 
