@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import html
 import logging
 import time
 from datetime import UTC, datetime
@@ -133,9 +134,13 @@ class Podcasts:
                 start = channel.find(f"<{tag}>")
                 end = channel.find(f"</{tag}>", start) if start != -1 else -1
                 if end != -1:
-                    value = channel[start + len(tag) + 2 : end]
+                    # Feeds indent the CDATA section, and text outside one is
+                    # still XML-escaped.
+                    value = channel[start + len(tag) + 2 : end].strip()
                     if value.startswith("<![CDATA[") and value.endswith("]]>"):
                         value = value[9:-3]
+                    else:
+                        value = html.unescape(value)
                     if value.strip():
                         return value.strip()[:500]
         except Exception:

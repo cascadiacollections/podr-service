@@ -327,3 +327,19 @@ async def test_rss_description_with_unclosed_tags_is_linear(harness):
     start = time.perf_counter()
     assert await harness.service.rss_description("https://feed.test/slow") == "Found"
     assert time.perf_counter() - start < 1
+
+
+@pytest.mark.parametrize(
+    ("channel", "expected"),
+    [
+        (
+            "<itunes:summary>\n    <![CDATA[<p>Hello</p>]]>\n  </itunes:summary>",
+            "<p>Hello</p>",
+        ),
+        ("<description>News &amp; Politics &#8212; daily</description>", "News & Politics — daily"),
+        ("<description><![CDATA[Fish &amp; Chips]]></description>", "Fish &amp; Chips"),
+    ],
+)
+async def test_rss_description_reads_the_text_not_the_markup(harness, channel, expected):
+    harness.upstream.return_value = httpx.Response(200, text=f"<rss><channel>{channel}</channel>")
+    assert await harness.service.rss_description("https://feed.test/rss") == expected
