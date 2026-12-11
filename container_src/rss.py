@@ -39,6 +39,7 @@ XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
 _TAGS = re.compile(r"<[^<>]*>")
 _DECLARATION = re.compile(rb"^(\xef\xbb\xbf)?\s*<\?xml\b[^>]*?\bencoding\s*=\s*[\"']([^\"']*)[\"']")
 _SPACE = re.compile(r"\s+")
+_EXPAT_ENCODINGS = {"UTF-8", "UTF-16", "UTF-16BE", "UTF-16LE", "ISO-8859-1", "US-ASCII"}
 
 
 class FeedError(ValueError):
@@ -90,7 +91,10 @@ def _expat_input(xml: bytes) -> bytes | str:
         codec = codecs.lookup(name).name
     except LookupError:
         raise FeedError(f"Feed declares an unknown encoding: {name!r}") from None
-    if codec in {"utf-8", "utf-16", "utf-16-le", "utf-16-be", "latin-1", "iso8859-1", "ascii"}:
+    # expat knows these by their exact names only. An alias such as "utf8" or
+    # "UTF_8" reached pyexpat's single-byte fallback, which refused every
+    # non-ASCII character, so it is decoded here like any other encoding.
+    if codec.startswith("utf-16") or name.upper() in _EXPAT_ENCODINGS:
         return xml
     # The declaration is ASCII, and so is this part of every such encoding.
     relabelled = xml[: declared.start(2)] + b"UTF-8" + xml[declared.end(2) :]
