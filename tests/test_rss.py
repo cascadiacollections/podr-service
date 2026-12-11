@@ -1,3 +1,4 @@
+import codecs
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -281,6 +282,25 @@ def test_multibyte_encodings_are_decoded(encoding):
         f"<rss><channel><title>{title}</title></channel></rss>"
     )
     assert parse_feed(xml.encode(encoding), 10)["feed"]["title"] == title
+
+
+@pytest.mark.parametrize("encoding", ["utf8", "UTF8", "utf_8", "U8"])
+@pytest.mark.parametrize("bom", [b"", codecs.BOM_UTF8])
+def test_utf8_aliases_keep_non_ascii_text(encoding, bom):
+    xml = (
+        f'<?xml version="1.0" encoding="{encoding}"?>\n'
+        "<rss><channel><title>Café “Live” 🎙</title></channel></rss>"
+    )
+    assert parse_feed(bom + xml.encode(), 10)["feed"]["title"] == "Café “Live” 🎙"
+
+
+@pytest.mark.parametrize("encoding", ["latin1", "l1", "cp819", "windows-1252"])
+def test_single_byte_aliases_keep_non_ascii_text(encoding):
+    xml = (
+        f'<?xml version="1.0" encoding="{encoding}"?>\n'
+        "<rss><channel><title>Café</title></channel></rss>"
+    )
+    assert parse_feed(xml.encode(encoding), 10)["feed"]["title"] == "Café"
 
 
 def test_an_unknown_encoding_is_a_feed_error():
