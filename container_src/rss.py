@@ -86,6 +86,11 @@ def _expat_input(xml: bytes) -> bytes | str:
     declared = _DECLARATION.match(xml)
     if not declared:
         return xml
+    # A UTF-8 byte order mark outranks the declaration, as in XML 1.0 Appendix F
+    # and browsers: the file was saved as UTF-8 and mislabelled. Trusting the
+    # label turned Latin-1 text into mojibake and failed decoded encodings outright.
+    if declared[1]:
+        return xml[: declared.start(2)] + b"UTF-8" + xml[declared.end(2) :]
     name = declared[2].decode("ascii", "replace").strip()
     try:
         codec = codecs.lookup(name).name
