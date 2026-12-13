@@ -205,7 +205,9 @@ def _date(value: str) -> tuple[str, datetime | None]:
     except OverflowError:
         # 0001-01-01T00:00+01:00 or 9999-12-31T23:59-01:00 leave datetime's range.
         return value, None
-    return parsed.strftime("%Y-%m-%dT%H:%M:%SZ"), parsed
+    # isoformat, not strftime("%Y"): glibc doesn't zero-pad years before 1000,
+    # so the container reported "999-01-01T00:00:00Z" for year 999.
+    return parsed.replace(tzinfo=None).isoformat(timespec="seconds") + "Z", parsed
 
 
 def _duration(value: str) -> int | str:

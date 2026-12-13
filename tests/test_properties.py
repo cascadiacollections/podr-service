@@ -175,6 +175,7 @@ def test_rss_shaped_bytes_fail_only_as_feed_error(prefix, body):
 @given(dates)
 @example("0001-01-01T00:00:00+01:00")
 @example("9999-12-31T23:59:59-01:00")
+@example("Tue, 01 Jan 999 00:00:00 +0000")
 def test_dates_never_raise_and_are_utc_or_verbatim(value):
     text, parsed = _date(value)
     if parsed is None:

@@ -274,6 +274,18 @@ def test_dates_outside_datetime_range_after_utc_are_kept_as_written(date):
     assert parse_feed(rss(item("a", date=date)), 10)["items"][0]["pubDate"] == date
 
 
+@pytest.mark.parametrize(
+    ("date", "expected"),
+    [
+        ("Tue, 01 Jan 999 00:00:00 +0000", "0999-01-01T00:00:00Z"),
+        ("0042-06-15T12:00:00Z", "0042-06-15T12:00:00Z"),
+    ],
+)
+def test_years_before_1000_keep_four_digits(date, expected):
+    # glibc's strftime("%Y") doesn't pad, so the Linux container reported "999-01-01..."
+    assert parse_feed(rss(item("a", date=date)), 10)["items"][0]["pubDate"] == expected
+
+
 @pytest.mark.parametrize("encoding", ["Shift_JIS", "GB2312", "Big5", "EUC-KR"])
 def test_multibyte_encodings_are_decoded(encoding):
     title = {"Shift_JIS": "日本語", "GB2312": "中文", "Big5": "中文", "EUC-KR": "한국어"}[encoding]
