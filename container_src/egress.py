@@ -66,7 +66,9 @@ async def public_address(host: str, port: int, resolver: Resolver = resolve) -> 
     except ValueError:
         try:
             found = await resolver(host, port)
-        except OSError as exc:
+        # UnicodeError: getaddrinfo IDNA-encodes the name and refuses an empty
+        # label or one longer than 63 characters before any lookup.
+        except (OSError, UnicodeError) as exc:
             raise httpx.ConnectError(f"Could not resolve {host}") from exc
         # Drop any IPv6 zone index ("fe80::1%eth0") before parsing.
         addresses = [ipaddress.ip_address(a.split("%", 1)[0]) for a in found]

@@ -167,6 +167,21 @@ async def test_unresolvable_host_is_a_502_not_a_400():
     assert response.status_code == 502
 
 
+# getaddrinfo IDNA-encodes the name and raises UnicodeError, not OSError, for an
+# empty label or one over 63 characters; that escaped as a 500.
+@pytest.mark.parametrize("host", ["a" * 64 + ".example", "...", "feeds..example"])
+async def test_host_dns_cannot_encode_is_a_502(host):
+    transport = PublicOnlyTransport(httpx.MockTransport(feed_host))
+    app.state.client = httpx.AsyncClient(transport=transport, follow_redirects=True)
+    client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://container")
+    async with app.state.client, client:
+        response = await client.get("/feed", params={"url": f"https://{host}/feed"})
+        assert response.status_code == 502
+        assert response.json()["message"] == "Could not download the feed"
+        response = await client.get("/", params={"url": f"https://{host}/"})
+        assert response.status_code == 502
+
+
 async def test_proxy_route_rejects_private_destinations():
     upstream, client = guarded_client(feed_host, {"internal.example": ["10.0.0.1"]})
     async with upstream, client:
