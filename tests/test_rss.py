@@ -303,6 +303,19 @@ def test_single_byte_aliases_keep_non_ascii_text(encoding):
     assert parse_feed(xml.encode(encoding), 10)["feed"]["title"] == "Café"
 
 
+# A UTF-8 byte order mark outranks a declaration that disagrees with it: the
+# document was saved as UTF-8 and mislabelled. A Latin-1 label read the text as
+# mojibake, and labels that are decoded here failed the whole feed on the BOM.
+@pytest.mark.parametrize("encoding", ["ISO-8859-1", "windows-1252", "latin1", "Shift_JIS", "UTFi8"])
+def test_a_utf8_byte_order_mark_outranks_the_declared_encoding(encoding):
+    xml = (
+        f'<?xml version="1.0" encoding="{encoding}"?>\n'
+        "<rss><channel><title>Café “Live”</title></channel></rss>"
+    )
+    parsed = parse_feed(codecs.BOM_UTF8 + xml.encode(), 10)
+    assert parsed["feed"]["title"] == "Café “Live”"
+
+
 def test_an_unknown_encoding_is_a_feed_error():
     with pytest.raises(FeedError, match="unknown encoding"):
         parse_feed(b'<?xml version="1.0" encoding="UTFi8"?><rss><channel/></rss>', 10)
