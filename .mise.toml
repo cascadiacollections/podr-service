@@ -12,6 +12,10 @@ run = "uv run uvicorn podr.app:app --app-dir src --reload"
 [tasks.test]
 run = "uv run pytest"
 
+[tasks.fuzz]
+run = "uv run pytest tests/test_properties.py"
+env = { HYPOTHESIS_PROFILE = "fuzz" }
+
 [tasks.check]
 depends = ["lint", "format-check", "test", "build"]
 
