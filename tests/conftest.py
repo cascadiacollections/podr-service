@@ -1,11 +1,18 @@
+import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
+from hypothesis import settings
 
 from podr.app import create_app
 from podr.runtime import Runtime
+
+# HYPOTHESIS_PROFILE=fuzz runs the property tests long enough to find new inputs:
+# `HYPOTHESIS_PROFILE=fuzz uv run pytest tests/test_properties.py` or `mise run fuzz`.
+settings.register_profile("fuzz", max_examples=20_000, deadline=None)
+settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "default"))
 
 
 @pytest.fixture
