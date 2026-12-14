@@ -37,14 +37,19 @@ def is_public(address: IPAddress) -> bool:
 
     ``is_global`` excludes loopback, RFC 1918, CGNAT (100.64/10), link-local,
     unique-local (fc00::/7), unspecified, documentation and reserved ranges, but
-    counts multicast as global, so that is checked separately. IPv6 forms that
-    carry an IPv4 address are judged by that IPv4 address.
+    counts multicast and deprecated site-local IPv6 as global, so those are checked
+    separately. IPv6 forms that carry an IPv4 address are judged by that IPv4
+    address.
     """
     if isinstance(address, ipaddress.IPv6Address):
         if address.ipv4_mapped is not None:
             return is_public(address.ipv4_mapped)
         if address in _NAT64 or address in _IPV4_COMPATIBLE or address in _SIIT:
             return is_public(ipaddress.IPv4Address(int(address) & 0xFFFFFFFF))
+        # Site-local fec0::/10 was deprecated (RFC 3879) for being ambiguous
+        # private space, but ipaddress counts it as global.
+        if address.is_site_local:
+            return False
     return address.is_global and not address.is_multicast
 
 

@@ -57,6 +57,18 @@ async def health():
     return {"status": "healthy"}
 
 
+def http_url(url: str) -> httpx.URL | None:
+    """``url`` parsed, if it is an absolute http(s) URL with a host."""
+    try:
+        target = httpx.URL(url)
+        valid = target.scheme in {"http", "https"} and bool(target.host)
+    # UnicodeError: reading .host decodes punycode, and the idna package's
+    # IDNAError for a label like "xn--a" escaped httpx as a 500.
+    except (httpx.InvalidURL, UnicodeError):
+        return None
+    return target if valid else None
+
+
 def feed_error(message: str, status: int) -> JSONResponse:
     return JSONResponse({"status": "error", "message": message}, status_code=status)
 
@@ -114,11 +126,8 @@ async def feed(request: Request, url: str | None = None, count: str | None = Non
     """
     if not url:
         return feed_error("Missing url parameter", 400)
-    try:
-        target = httpx.URL(url)
-    except httpx.InvalidURL:
-        return feed_error("Invalid feed URL", 400)
-    if target.scheme not in {"http", "https"} or not target.host:
+    target = http_url(url)
+    if target is None:
         return feed_error("Invalid feed URL", 400)
 
     client = request.app.state.client
@@ -140,7 +149,8 @@ async def feed(request: Request, url: str | None = None, count: str | None = Non
                         return feed_error("Feed is larger than 25 MB", 502)
     except BlockedDestination:
         return feed_error(BLOCKED_MESSAGE, 400)
-    except (httpx.HTTPError, httpx.InvalidURL, TimeoutError):
+    # UnicodeError: a redirect to a host that isn't valid punycode (IDNAError).
+    except (httpx.HTTPError, httpx.InvalidURL, TimeoutError, UnicodeError):
         return feed_error("Could not download the feed", 502)
 
     try:
@@ -160,10 +170,10 @@ async def feed(request: Request, url: str | None = None, count: str | None = Non
 async def proxy(request: Request, url: str | None = None):
     if not url:
         return PlainTextResponse("Missing url parameter", status_code=400)
+    target = http_url(url)
+    if target is None:
+        return PlainTextResponse("Invalid upstream URL", status_code=400)
     try:
-        target = httpx.URL(url)
-        if target.scheme not in {"http", "https"} or not target.host:
-            return PlainTextResponse("Invalid upstream URL", status_code=400)
         client = request.app.state.client
         upstream = await client.send(
             client.build_request(
@@ -173,7 +183,7 @@ async def proxy(request: Request, url: str | None = None):
         )
     except BlockedDestination:
         return PlainTextResponse(BLOCKED_MESSAGE, status_code=400)
-    except (httpx.HTTPError, httpx.InvalidURL):
+    except (httpx.HTTPError, httpx.InvalidURL, UnicodeError):
         return PlainTextResponse("Upstream request failed", status_code=502)
     return StreamingResponse(
         upstream.aiter_bytes(),

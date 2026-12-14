@@ -37,6 +37,7 @@ BLOCKED = {
     "nat64 loopback": "64:ff9b::7f00:1",
     "ipv4-compatible loopback": "::127.0.0.1",
     "siit loopback": "::ffff:0:127.0.0.1",
+    "site-local fec0::/10": "fec0::1",
 }
 
 
@@ -179,6 +180,34 @@ async def test_host_dns_cannot_encode_is_a_502(host):
         assert response.status_code == 502
         assert response.json()["message"] == "Could not download the feed"
         response = await client.get("/", params={"url": f"https://{host}/"})
+        assert response.status_code == 502
+
+
+# Reading httpx.URL.host decodes punycode, and the idna package's IDNAError (a
+# UnicodeError, not httpx.InvalidURL) escaped both routes as a 500.
+@pytest.mark.parametrize("host", ["xn--a.example", "xn--zz.example", "xn--_"])
+async def test_host_that_is_not_valid_punycode_is_a_400(host):
+    upstream, client = guarded_client(feed_host, {})
+    async with upstream, client:
+        response = await client.get("/feed", params={"url": f"https://{host}/feed"})
+        assert response.status_code == 400
+        assert response.json()["message"] == "Invalid feed URL"
+        response = await client.get("/", params={"url": f"https://{host}/"})
+        assert response.status_code == 400
+
+
+async def test_redirect_to_a_host_that_is_not_valid_punycode_is_a_502():
+    def handler(request):
+        if request.url.path == "/moved":
+            return httpx.Response(302, headers={"Location": "https://xn--a.example/feed"})
+        return feed_host(request)
+
+    upstream, client = guarded_client(handler, {"feeds.example.com": [PUBLIC]})
+    async with upstream, client:
+        response = await client.get("/feed", params={"url": "https://feeds.example.com/moved"})
+        assert response.status_code == 502
+        assert response.json()["message"] == "Could not download the feed"
+        response = await client.get("/", params={"url": "https://feeds.example.com/moved"})
         assert response.status_code == 502
 
 
