@@ -188,3 +188,158 @@ def test_upstream_validators_keep_their_bytes():
     headers = upstream_headers(response)
     assert headers["X-Upstream-Etag"].encode("latin-1") == etag
     assert headers["X-Upstream-Last-Modified"] == "Wed, 10 Dec 2026 00:00:00 GMT"
+
+
+async def gzip_bomb_peak(url, path, encoding, body, monkeypatch, limit=1024 * 1024):
+    """The status of ``path`` for a response of ``body``, and the most memory it took."""
+    import tracemalloc
+
+    import container_src.main as container
+
+    monkeypatch.setattr(container, "FEED_MAX_BYTES", limit)
+
+    def handler(request):
+        # stream=, not content=: httpx inflates content= when the Response is built.
+        return httpx.Response(
+            200, stream=httpx.ByteStream(body), headers={"content-encoding": encoding}
+        )
+
+    upstream, client = await container_client(handler)
+    async with upstream, client:
+        tracemalloc.start()
+        try:
+            response = await client.get(path, params={"url": url})
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+    return response, peak
+
+
+async def test_feed_gzip_bomb_is_inflated_a_step_at_a_time(monkeypatch):
+    import gzip
+
+    # 64 MiB of zeros is 64 KB gzipped, and httpx inflated it in one call.
+    bomb = gzip.compress(bytes(64 << 20))
+    response, peak = await gzip_bomb_peak(
+        "https://feeds/bomb.xml", "/feed", "gzip", bomb, monkeypatch
+    )
+    assert response.status_code == 502
+    assert response.json()["message"] == "Feed is larger than 25 MB"
+    assert peak < 16 << 20
+
+
+@pytest.mark.parametrize("path", ["/feed", "/"])
+@pytest.mark.parametrize("encoding", ["gzip, gzip", "gzip,deflate", "br", "zstd"])
+async def test_layered_or_unknown_encodings_are_refused(monkeypatch, path, encoding):
+    import gzip
+
+    # Gzipped twice, 1 GiB of zeros is 1.8 KB on the wire; it took 2 GB to refuse.
+    bomb = gzip.compress(gzip.compress(bytes(64 << 20)))
+    response, peak = await gzip_bomb_peak(
+        "https://feeds/bomb.xml", path, encoding, bomb, monkeypatch
+    )
+    assert response.status_code == 502
+    assert peak < 16 << 20
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "x-gzip", "deflate", "deflate-raw", "identity", ""])
+async def test_feed_content_codings_still_decode(encoding):
+    import zlib
+
+    xml = b"<rss><channel><title>Packed</title><item><guid>1</guid></item></channel></rss>"
+    if encoding in {"gzip", "x-gzip"}:
+        import gzip
+
+        body = gzip.compress(xml)
+    elif encoding == "deflate":
+        body = zlib.compress(xml)
+    elif encoding == "deflate-raw":
+        packer = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+        body, encoding = packer.compress(xml) + packer.flush(), "deflate"
+    else:
+        body = xml
+
+    def handler(request):
+        assert request.headers["accept-encoding"] == "gzip, deflate"
+        headers = {"content-encoding": encoding} if encoding else {}
+        return httpx.Response(200, stream=httpx.ByteStream(body), headers=headers)
+
+    upstream, client = await container_client(handler)
+    async with upstream, client:
+        feed = await client.get("/feed", params={"url": "https://feeds/packed.xml"})
+        proxied = await client.get("/", params={"url": "https://feeds/packed.xml"})
+    assert feed.status_code == 200
+    assert feed.json()["feed"]["title"] == "Packed"
+    assert proxied.content == xml
+
+
+async def test_proxy_streams_a_gzip_bomb_in_bounded_pieces():
+    import gzip
+
+    from container_src.main import DECODE_STEP, decoded_bytes
+
+    bomb = gzip.compress(bytes(16 << 20))
+    response = httpx.Response(
+        200, stream=httpx.ByteStream(bomb), headers={"content-encoding": "gzip"}
+    )
+    sizes = [len(piece) async for piece in decoded_bytes(response)]
+    assert sum(sizes) == 16 << 20
+    assert max(sizes) <= DECODE_STEP
+
+
+async def test_corrupt_gzip_is_a_502():
+    def handler(request):
+        return httpx.Response(
+            200, stream=httpx.ByteStream(b"not gzip"), headers={"content-encoding": "gzip"}
+        )
+
+    upstream, client = await container_client(handler)
+    async with upstream, client:
+        response = await client.get("/feed", params={"url": "https://feeds/x.xml"})
+    assert response.status_code == 502
+    assert response.json()["message"] == "Could not download the feed"
+
+
+async def test_non_ascii_validators_reach_the_feed_host_unchanged():
+    # The bytes upstream_headers() handed the Worker, sent back as they were.
+    etag = '"café’"'.encode()
+    seen = []
+
+    def handler(request):
+        seen.append(dict(request.headers.raw))
+        if request.headers.raw and dict(request.headers.raw).get(b"if-none-match") == etag:
+            return httpx.Response(304, headers=[(b"etag", etag)])
+        return httpx.Response(200, content=FEED_XML)
+
+    upstream, client = await container_client(handler)
+    async with upstream, client:
+        response = await client.get(
+            "/feed",
+            params={"url": "https://feeds/x.xml"},
+            headers=[(b"if-none-match", etag), (b"if-modified-since", b"Wed, 10 Dec 2026")],
+        )
+    assert response.status_code == 304
+    assert seen[0][b"if-none-match"] == etag
+    assert seen[0][b"if-modified-since"] == b"Wed, 10 Dec 2026"
+
+
+@pytest.mark.parametrize(
+    ("content_type", "body", "title"),
+    [
+        ("application/rss+xml; charset=windows-1252", "Café ’".encode("cp1252"), "Café ’"),
+        ('text/xml; charset="ISO-8859-1"', "Café".encode("latin-1"), "Café"),
+        # UTF-8 bytes keep their meaning whatever the header says.
+        ("text/xml; charset=windows-1252", "Café ’".encode(), "Café ’"),
+    ],
+)
+async def test_feed_without_a_declaration_reads_the_content_type_charset(content_type, body, title):
+    xml = b"<rss><channel><title>" + body + b"</title></channel></rss>"
+
+    def handler(request):
+        return httpx.Response(200, content=xml, headers={"content-type": content_type})
+
+    upstream, client = await container_client(handler)
+    async with upstream, client:
+        response = await client.get("/feed", params={"url": "https://feeds/x.xml"})
+    assert response.status_code == 200
+    assert response.json()["feed"]["title"] == title

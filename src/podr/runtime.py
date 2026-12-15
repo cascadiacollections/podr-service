@@ -160,8 +160,14 @@ class Runtime:
         limiter = self.binding("RATE_LIMITER")
         if limiter is None:
             return True
-        result = self.native(await limiter.limit(self.options({"key": ip})))
-        return bool(result["success"])
+        # Fails open, as flag() does: a limiter that errors must not turn every
+        # request into a 500.
+        try:
+            result = self.native(await limiter.limit(self.options({"key": ip})))
+            return bool(result["success"])
+        except Exception:
+            logger.warning("Rate limiter unavailable", exc_info=True)
+            return True
 
 
 class CloudflareRuntime(Runtime):

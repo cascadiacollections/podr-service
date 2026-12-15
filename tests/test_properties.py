@@ -6,6 +6,7 @@ inputs and check the contracts callers rely on: parsing fails only with the
 error the route turns into a 4xx, and what it returns keeps its shape.
 """
 
+import asyncio
 import codecs
 import encodings
 import encodings.aliases
@@ -303,3 +304,78 @@ def test_public_ipv6_is_never_private_or_multicast(address):
         assert not address.is_loopback
         assert not address.is_link_local
         assert not address.is_site_local
+
+
+codings = st.sampled_from(["gzip", "x-gzip", "deflate", "deflate-raw", "identity"])
+
+
+def compressed(body: bytes, coding: str, level: int) -> tuple[bytes, str]:
+    import gzip
+    import zlib
+
+    if coding in {"gzip", "x-gzip"}:
+        return gzip.compress(body, level), coding
+    if coding == "deflate":
+        return zlib.compress(body, level), coding
+    if coding == "deflate-raw":
+        packer = zlib.compressobj(level, wbits=-zlib.MAX_WBITS)
+        return packer.compress(body) + packer.flush(), "deflate"
+    return body, coding
+
+
+async def decode_all(wire: bytes, coding: str, cut: int) -> list[bytes]:
+    import httpx
+
+    from container_src.main import decoded_bytes
+
+    # Two network reads, split anywhere, as a socket might deliver them.
+    class Reads(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield wire[:cut]
+            yield wire[cut:]
+
+    response = httpx.Response(200, stream=Reads(), headers={"content-encoding": coding})
+    return [piece async for piece in decoded_bytes(response)]
+
+
+@given(
+    st.one_of(st.binary(max_size=4096), st.integers(0, 300_000).map(bytes)),
+    codings,
+    st.integers(0, 9),
+    st.integers(0, 4096),
+)
+def test_decoding_round_trips_in_bounded_pieces(body, coding, level, cut):
+    from container_src.main import DECODE_STEP
+
+    wire, header = compressed(body, coding, level)
+    pieces = asyncio.run(decode_all(wire, header, min(cut, len(wire))))
+    assert b"".join(pieces) == body
+    # Identity passes the network's reads through; only inflating is bounded.
+    assert header == "identity" or all(len(piece) <= DECODE_STEP for piece in pieces)
+
+
+@given(st.binary(max_size=2048), st.sampled_from(["gzip", "deflate"]), st.integers(0, 2048))
+def test_corrupt_compressed_bodies_fail_only_as_decoding_errors(wire, coding, cut):
+    import httpx
+
+    try:
+        asyncio.run(decode_all(wire, coding, min(cut, len(wire))))
+    except httpx.DecodingError:
+        pass
+
+
+@given(
+    charset=st.one_of(st.sampled_from(codec_names), st.text(max_size=20)),
+    body=st.binary(max_size=512),
+)
+@example(charset="base64", body=b"\xff")
+@example(charset="punycode", body=b"\xff")
+@example(charset="ascii", body=b"\xff")
+@example(charset="\x00", body=b"\xff")
+def test_any_content_type_charset_fails_only_as_feed_error(charset, body):
+    # No declaration, so the Content-Type charset applies to bytes that aren't UTF-8.
+    xml = b"<rss><channel><title>" + body + b"</title></channel></rss>"
+    try:
+        check_envelope(parse_feed(xml, 5, charset=charset), 5)
+    except FeedError:
+        pass
