@@ -6,8 +6,12 @@ inputs and check the contracts callers rely on: parsing fails only with the
 error the route turns into a 4xx, and what it returns keeps its shape.
 """
 
+import codecs
+import encodings
+import encodings.aliases
 import ipaddress
 import json
+import pkgutil
 import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
@@ -172,6 +176,30 @@ def test_rss_shaped_bytes_fail_only_as_feed_error(prefix, body):
         pass
 
 
+# Every name codecs.lookup knows, so a declaration can name any Python codec,
+# not just the character sets feeds use.
+codec_names = sorted(
+    {m.name for m in pkgutil.iter_modules(encodings.__path__)} | set(encodings.aliases.aliases)
+)
+
+
+@given(
+    encoding=st.one_of(st.sampled_from(codec_names), st.text(max_size=20)),
+    bom=st.booleans(),
+    body=st.binary(max_size=512),
+)
+@example(encoding="rot13", bom=False, body=b"")
+@example(encoding="undefined", bom=False, body=b"")
+@example(encoding="\x00", bom=False, body=b"")
+def test_any_declared_encoding_fails_only_as_feed_error(encoding, bom, body):
+    declaration = f'<?xml version="1.0" encoding="{encoding}"?>'.encode("utf-8", "replace")
+    xml = (codecs.BOM_UTF8 if bom else b"") + declaration + b"<rss><channel><title>"
+    try:
+        check_envelope(parse_feed(xml + body + b"</title></channel></rss>", 5), 5)
+    except FeedError:
+        pass
+
+
 @given(dates)
 @example("0001-01-01T00:00:00+01:00")
 @example("9999-12-31T23:59:59-01:00")
@@ -274,3 +302,4 @@ def test_public_ipv6_is_never_private_or_multicast(address):
         assert not address.is_multicast
         assert not address.is_loopback
         assert not address.is_link_local
+        assert not address.is_site_local

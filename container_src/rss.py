@@ -40,6 +40,9 @@ _TAGS = re.compile(r"<[^<>]*>")
 _DECLARATION = re.compile(rb"^(\xef\xbb\xbf)?\s*<\?xml\b[^>]*?\bencoding\s*=\s*[\"']([^\"']*)[\"']")
 _SPACE = re.compile(r"\s+")
 _EXPAT_ENCODINGS = {"UTF-8", "UTF-16", "UTF-16BE", "UTF-16LE", "ISO-8859-1", "US-ASCII"}
+# Python codecs that no document is written in. punycode decodes in quadratic
+# time, so a feed declaring it held a parse thread for minutes per megabyte.
+_NOT_CHARSETS = {"idna", "punycode", "raw-unicode-escape", "undefined", "unicode-escape"}
 
 
 class FeedError(ValueError):
@@ -94,8 +97,11 @@ def _expat_input(xml: bytes) -> bytes | str:
     name = declared[2].decode("ascii", "replace").strip()
     try:
         codec = codecs.lookup(name).name
-    except LookupError:
-        raise FeedError(f"Feed declares an unknown encoding: {name!r}") from None
+    # ValueError: a NUL in the name ("embedded null character"), a 500 before.
+    except (LookupError, ValueError):
+        codec = None
+    if codec is None or codec in _NOT_CHARSETS:
+        raise FeedError(f"Feed declares an unknown encoding: {name!r}")
     # expat knows these by their exact names only. An alias such as "utf8" or
     # "UTF_8" reached pyexpat's single-byte fallback, which refused every
     # non-ASCII character, so it is decoded here like any other encoding.
@@ -105,8 +111,12 @@ def _expat_input(xml: bytes) -> bytes | str:
     relabelled = xml[: declared.start(2)] + b"UTF-8" + xml[declared.end(2) :]
     try:
         return relabelled.decode(codec)
-    except UnicodeDecodeError as exc:
+    except UnicodeError as exc:
         raise FeedError(f"Feed is not valid {name}: {exc}") from None
+    except LookupError:
+        # A bytes-to-bytes codec such as "base64" or "zlib" refuses to decode to
+        # text; that escaped the /feed handler as a 500.
+        raise FeedError(f"Feed declares an unknown encoding: {name!r}") from None
 
 
 class _PrologEnd(Exception):

@@ -333,6 +333,27 @@ def test_an_unknown_encoding_is_a_feed_error():
         parse_feed(b'<?xml version="1.0" encoding="UTFi8"?><rss><channel/></rss>', 10)
 
 
+# Python codecs that aren't character sets: the bytes-to-bytes ones raised
+# LookupError and "undefined" UnicodeError, both 500s, and the rest decoded.
+@pytest.mark.parametrize(
+    "encoding",
+    ["base64", "zlib", "rot13", "hex", "undefined", "punycode", "idna", "unicode_escape", "\x00"],
+)
+def test_python_only_codecs_are_unknown_encodings(encoding):
+    with pytest.raises(FeedError, match="unknown encoding"):
+        parse_feed(f'<?xml version="1.0" encoding="{encoding}"?><rss><channel/></rss>'.encode(), 10)
+
+
+def test_a_punycode_declaration_is_refused_before_decoding():
+    # Python's punycode decoder is quadratic: 400 KB took 13 seconds, so a
+    # 25 MB feed would have held a parse thread for hours.
+    xml = b'<?xml version="1.0" encoding="punycode"?><rss><channel/></rss>-' + b"a" * 300_000
+    started = time.perf_counter()
+    with pytest.raises(FeedError):
+        parse_feed(xml, 10)
+    assert time.perf_counter() - started < 1
+
+
 @pytest.mark.parametrize(
     "prefix",
     [b"<!-- <x> -->", b"<?pi <x> ?>"],
