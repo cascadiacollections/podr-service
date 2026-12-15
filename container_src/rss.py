@@ -39,6 +39,15 @@ XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
 _TAGS = re.compile(r"<[^<>]*>")
 _DECLARATION = re.compile(rb"^(\xef\xbb\xbf)?\s*<\?xml\b[^>]*?\bencoding\s*=\s*[\"']([^\"']*)[\"']")
 _SPACE = re.compile(r"\s+")
+_MONTHS = {
+    name[:3]: name
+    for name in (
+        "january february march april may june july august september october november december"
+    ).split()
+}
+_MONTH_WORD = re.compile(r"\b[A-Za-z]{3,}\b\.?")
+_TWELVE_HOUR = re.compile(r"\b(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp])\.?[Mm]\b\.?")
+_DATE_ONLY = re.compile(r"^(?:[A-Za-z]+\.?,?\s+)?\d{1,2}\s+[A-Za-z]{3}\s+\d{2,4}$")
 _EXPAT_ENCODINGS = {"UTF-8", "UTF-16", "UTF-16BE", "UTF-16LE", "ISO-8859-1", "US-ASCII"}
 # Python codecs that no document is written in. punycode decodes in quadratic
 # time, so a feed declaring it held a parse thread for minutes per megabyte.
@@ -197,12 +206,42 @@ def _plain(value: str) -> str:
     return text[:DESCRIPTION_LIMIT]
 
 
+def _month_abbreviation(match: re.Match) -> str:
+    word = match[0].rstrip(".").lower()
+    return word[:3] if _MONTHS.get(word[:3], "").startswith(word) else match[0]
+
+
+def _twenty_four_hour(match: re.Match) -> str:
+    hour = int(match[1])
+    if not 1 <= hour <= 12:
+        return match[0]
+    hour = hour % 12 + (12 if match[4].lower() == "p" else 0)
+    return f"{hour:02d}:{match[2]}:{match[3] or '00'}"
+
+
+def _rfc822(value: str) -> str:
+    """Rewrite the RFC 822 variants feeds use that email.utils rejects or misreads.
+
+    "Sept" and other long month names that aren't the full name fail outright.
+    A 12-hour time such as "10:00:00 PM EST" parsed as 10:00 UTC: the parser
+    took "PM" for the zone and dropped "EST". A date with no time ("Thu, 05 Dec
+    2024") fails, and every unparsed date sorts after the dated items, so such an
+    episode fell to the bottom of the list or past ``count``. It is read as noon
+    UTC, the same calendar day in nearly every zone the client shows it in.
+    """
+    value = _MONTH_WORD.sub(_month_abbreviation, value)
+    value = _TWELVE_HOUR.sub(_twenty_four_hour, value)
+    if _DATE_ONLY.match(value):
+        value += " 12:00:00 +0000"
+    return value
+
+
 def _date(value: str) -> tuple[str, datetime | None]:
     """Return an ISO 8601 UTC string and the parsed datetime, or the raw value."""
     if not value:
         return "", None
     try:
-        parsed = parsedate_to_datetime(value)
+        parsed = parsedate_to_datetime(_rfc822(value))
     except (TypeError, ValueError, IndexError):
         try:
             parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))

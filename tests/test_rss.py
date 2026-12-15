@@ -386,3 +386,39 @@ def test_unclosed_angle_brackets_in_a_description_strip_in_linear_time():
     start = time.perf_counter()
     parse_feed(xml, 10)
     assert time.perf_counter() - start < 2
+
+
+@pytest.mark.parametrize(
+    ("date", "expected"),
+    [
+        # Long month names other than the full name, with or without a period
+        ("Thu, 05 Sept 2024 10:00:00 +0000", "2024-09-05T10:00:00Z"),
+        ("Thu, 05 Sept. 2024 10:00:00 +0000", "2024-09-05T10:00:00Z"),
+        ("Thu, 05 Dec. 2024 10:00:00 +0000", "2024-12-05T10:00:00Z"),
+        # 12-hour clocks: "PM" was taken for the zone, dropping both
+        ("Thu, 05 Dec 2024 10:00:00 PM EST", "2024-12-06T03:00:00Z"),
+        ("Thu, 05 Dec 2024 12:30 AM -0500", "2024-12-05T05:30:00Z"),
+        ("Thu, 05 Dec 2024 12:30 p.m. GMT", "2024-12-05T12:30:00Z"),
+        # No time: noon UTC, the same calendar day almost everywhere
+        ("Thu, 05 Dec 2024", "2024-12-05T12:00:00Z"),
+        ("5 December 2024", "2024-12-05T12:00:00Z"),
+        ("Thurs, 5 Sept 24", "2024-09-05T12:00:00Z"),
+        # Unchanged
+        ("Wed, 15 Jan 2026 12:00:00 -0500", "2026-01-15T17:00:00Z"),
+        ("Thu, 05 May 2024 10:00:00 MST", "2024-05-05T17:00:00Z"),
+        ("Thu, 05 Mars 2024 10:00:00 +0000", "Thu, 05 Mars 2024 10:00:00 +0000"),
+    ],
+)
+def test_common_rfc_822_variants_are_read(date, expected):
+    assert parse_feed(rss(item("a", date=date)), 10)["items"][0]["pubDate"] == expected
+
+
+def test_a_date_without_a_time_sorts_with_the_dated_items():
+    # A hand-added episode dated "Thu, 05 Dec 2024" used to sort after every
+    # dated one, so a short count dropped the newest episode.
+    xml = rss(
+        item("ep1", "Mon, 04 Nov 2024 09:00:00 GMT")
+        + item("ep2", "Mon, 18 Nov 2024 09:00:00 GMT")
+        + item("ep3", "Thu, 05 Dec 2024")
+    )
+    assert [i["guid"] for i in parse_feed(xml, 2)["items"]] == ["ep3", "ep2"]
