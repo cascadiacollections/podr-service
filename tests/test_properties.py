@@ -281,10 +281,14 @@ def test_validators_fail_only_with_api_error(value):
 
 @given(query_values, st.integers(min_value=-5, max_value=500))
 @example("0" * 5000 + "15px", 1)
+@example("1" + "0" * 29 + "1", 0)
 def test_parse_integer_reads_only_a_leading_integer(value, default):
     result = parse_integer(value, default)
     match = re.match(r"\s*([+-]?)0*([0-9]+)", value or "")
-    assert result == (int(match[1] + match[2]) if match else default)
+    if match and len(match[2]) > 30:  # Saturates; see the next property.
+        assert abs(result) > 2**63
+    else:
+        assert result == (int(match[1] + match[2]) if match else default)
 
 
 @given(st.integers(min_value=31, max_value=6000), st.sampled_from(["", "+", "-"]))
