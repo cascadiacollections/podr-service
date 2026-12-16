@@ -110,7 +110,9 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                 request.scope["method"] = "GET"
             elif request.method != "GET":
                 raise APIError("Unsupported", 405)
-            if request.url.path not in HEALTH_PATHS:
+            # /health/deep is limited too: each one costs a container request
+            # and an iTunes request, so unlimited it let anyone spend both.
+            if request.url.path != "/health":
                 ip = request.headers.get("cf-connecting-ip") or request.headers.get(
                     "x-forwarded-for", "unknown"
                 )

@@ -299,3 +299,19 @@ async def test_unexpected_error_text_is_not_sent(harness):
     response = await harness.client.get("/?q=test")
     assert response.status_code == 500
     assert response.text == "Internal Server Error"
+
+
+async def test_deep_health_is_rate_limited(harness):
+    # Each one costs a container request and an iTunes request.
+    harness.env.RATE_LIMITER = SimpleNamespace(limit=AsyncMock(return_value={"success": False}))
+    assert (await harness.client.get("/health/deep")).status_code == 429
+    assert (await harness.client.head("/health/deep")).status_code == 429
+    assert harness.upstream.call_count == 0
+    assert (await harness.client.get("/health")).status_code == 200
+
+
+async def test_a_failing_rate_limiter_lets_requests_through(harness, caplog):
+    harness.env.RATE_LIMITER = SimpleNamespace(limit=AsyncMock(side_effect=RuntimeError("down")))
+    response = await harness.client.get("/?q=test")
+    assert response.status_code == 200
+    assert "Rate limiter unavailable" in caplog.text

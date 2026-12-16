@@ -58,13 +58,16 @@ class FeedError(ValueError):
     """The document is not a feed we can read."""
 
 
-def parse_feed(xml: bytes, count: int, url: str = "", base: str | None = None) -> dict:
+def parse_feed(
+    xml: bytes, count: int, url: str = "", base: str | None = None, charset: str | None = None
+) -> dict:
     """Parse feed bytes into the client's envelope, keeping the newest ``count`` items.
 
     ``url`` is the requested feed URL, reported as ``feed.url``. ``base``, the URL
     the feed was actually served from, resolves relative URLs; it defaults to ``url``.
+    ``charset`` is the one the feed host's Content-Type named, if any.
     """
-    document = _expat_input(xml)
+    document = _expat_input(xml, charset)
     _reject_entity_declarations(document)
     try:
         root = ET.fromstring(document)
@@ -87,7 +90,7 @@ def parse_feed(xml: bytes, count: int, url: str = "", base: str | None = None) -
     return {"status": "ok", "feed": feed, "items": _newest_first(items)[:count]}
 
 
-def _expat_input(xml: bytes) -> bytes | str:
+def _expat_input(xml: bytes, charset: str | None = None) -> bytes | str:
     """The document in a form expat reads.
 
     expat handles UTF-8, UTF-16, Latin-1 and ASCII itself, but refuses multi-byte
@@ -97,7 +100,7 @@ def _expat_input(xml: bytes) -> bytes | str:
     """
     declared = _DECLARATION.match(xml)
     if not declared:
-        return xml
+        return _undeclared(xml, charset)
     # A UTF-8 byte order mark outranks the declaration, as in XML 1.0 Appendix F
     # and browsers: the file was saved as UTF-8 and mislabelled. Trusting the
     # label turned Latin-1 text into mojibake and failed decoded encodings outright.
@@ -126,6 +129,36 @@ def _expat_input(xml: bytes) -> bytes | str:
         # A bytes-to-bytes codec such as "base64" or "zlib" refuses to decode to
         # text; that escaped the /feed handler as a 500.
         raise FeedError(f"Feed declares an unknown encoding: {name!r}") from None
+
+
+def _undeclared(xml: bytes, charset: str | None) -> bytes | str:
+    """A document that names no encoding: UTF-8 or UTF-16 to expat, which reads
+    those, else the charset of its Content-Type.
+
+    A Latin-1 or Windows-1252 feed served as ``text/xml; charset=ISO-8859-1``
+    without an XML declaration failed as "not well-formed" at its first accented
+    letter. The header is used only when the bytes are not UTF-8: servers add a
+    default charset to UTF-8 feeds too.
+    """
+    if not charset or xml.startswith((b"\xef\xbb\xbf", b"\xfe\xff", b"\xff\xfe")):
+        return xml
+    try:
+        xml.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    else:
+        return xml
+    try:
+        codec = codecs.lookup(charset).name
+    except (LookupError, ValueError):
+        return xml
+    if codec in _NOT_CHARSETS or codec.startswith("utf-"):
+        return xml
+    try:
+        return xml.decode(codec)
+    # LookupError: a bytes-to-bytes codec such as "base64".
+    except (UnicodeError, LookupError):
+        return xml
 
 
 class _PrologEnd(Exception):

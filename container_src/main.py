@@ -6,6 +6,8 @@ takes far more CPU than the Worker's budget allows.
 
 import asyncio
 import re
+import zlib
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import httpx
@@ -24,6 +26,13 @@ USER_AGENT = "Podr/1.0 (+https://www.podrapp.com) podcast-search"
 FEED_ACCEPT = (
     "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5"
 )
+# The content codings decoded here (see decoded_bytes); asked for explicitly so
+# httpx never offers one it would decode by itself, such as br or zstd.
+ACCEPT_ENCODING = "gzip, deflate"
+# The most one decompression step produces. httpx inflates each network read
+# whole: a 64 KiB read of gzip is up to 64 MiB, and a body gzipped twice
+# ("Content-Encoding: gzip, gzip") turned 2 KB into 1 GiB in one call.
+DECODE_STEP = 64 * 1024
 # Radiolab, one of the largest feeds in the directory, is about 5 MB.
 FEED_MAX_BYTES = 25 * 1024 * 1024
 FEED_MAX_COUNT = 300
@@ -37,6 +46,7 @@ BLOCKED_MESSAGE = "URL is not allowed"
 # [0-9]{1,10}: \d also matches other scripts' digits, and int() refuses more
 # than 4300 of them.
 _MAX_AGE = re.compile(r"(?:^|,)\s*(s-maxage|max-age)\s*=\s*\"?([0-9]{1,10})(?![0-9])", re.I)
+_CHARSET = re.compile(r";\s*charset\s*=\s*\"?([^\s;\"]+)", re.I)
 
 
 @asynccontextmanager
@@ -69,6 +79,66 @@ def http_url(url: str) -> httpx.URL | None:
     return target if valid else None
 
 
+def content_decoder(content_encoding: str):
+    """A zlib decompressor for the response's content coding, or None for identity.
+
+    One coding at most: a body compressed twice is a decompression bomb, not a
+    feed. A coding this can't decode raises httpx.DecodingError, as httpx would
+    for a body it can't decode.
+    """
+    codings = [c.strip().lower() for c in content_encoding.split(",")]
+    codings = [c for c in codings if c and c != "identity"]
+    if not codings:
+        return None
+    if len(codings) > 1 or codings[0] not in {"gzip", "x-gzip", "deflate"}:
+        raise httpx.DecodingError(f"Unsupported content encoding: {content_encoding!r}")
+    # 32 + MAX_WBITS reads a gzip or zlib header. decoded_bytes() swaps in a
+    # raw inflater for a deflate body sent without one, as some servers do.
+    return zlib.decompressobj(32 + zlib.MAX_WBITS)
+
+
+def _wrapped(head: bytes) -> bool:
+    """Whether a deflate body starts with a gzip or zlib header (RFC 1950)."""
+    return head.startswith(b"\x1f\x8b") or (
+        head[0] & 0x0F == 8 and int.from_bytes(head[:2]) % 31 == 0
+    )
+
+
+async def decoded_bytes(upstream: httpx.Response) -> AsyncIterator[bytes]:
+    """The response body, decoded at most DECODE_STEP bytes at a time."""
+    encoding = upstream.headers.get("content-encoding", "")
+    decoder = content_decoder(encoding)
+    if decoder is None:
+        async for data in upstream.aiter_bytes():
+            yield data
+        return
+    # "deflate" is meant to be zlib-wrapped, but some servers send a raw stream;
+    # its first two bytes tell which.
+    undecided = encoding.strip().lower() == "deflate"
+    head = b""
+    async for data in upstream.aiter_raw():
+        if undecided:
+            head += data
+            if len(head) < 2:
+                continue
+            data, head, undecided = head, b"", False
+            if not _wrapped(data):
+                decoder = zlib.decompressobj(-zlib.MAX_WBITS)
+        while True:
+            try:
+                out = decoder.decompress(data, DECODE_STEP)
+            except zlib.error as exc:
+                raise httpx.DecodingError(str(exc)) from None
+            if out:
+                yield out
+            data = decoder.unconsumed_tail
+            # A full step may leave output pending even with all input taken.
+            if not data and len(out) < DECODE_STEP:
+                break
+    if head:
+        raise httpx.DecodingError("Truncated deflate body")
+
+
 def feed_error(message: str, status: int) -> JSONResponse:
     return JSONResponse({"status": "error", "message": message}, status_code=status)
 
@@ -78,6 +148,12 @@ def feed_count(value: str | None) -> int:
         return min(max(int(value), 1), FEED_MAX_COUNT) if value else FEED_MAX_COUNT
     except ValueError:
         return FEED_MAX_COUNT
+
+
+def content_charset(content_type: str) -> str | None:
+    """The charset parameter of a Content-Type header, if it has one."""
+    found = _CHARSET.search(content_type)
+    return found[1] if found else None
 
 
 def upstream_max_age(cache_control: str) -> int | None:
@@ -131,10 +207,17 @@ async def feed(request: Request, url: str | None = None, count: str | None = Non
         return feed_error("Invalid feed URL", 400)
 
     client = request.app.state.client
-    headers = {"User-Agent": USER_AGENT, "Accept": FEED_ACCEPT}
+    headers: dict[str, str | bytes] = {
+        "User-Agent": USER_AGENT,
+        "Accept": FEED_ACCEPT,
+        "Accept-Encoding": ACCEPT_ENCODING,
+    }
     for name in ("if-none-match", "if-modified-since"):
         if value := request.headers.get(name):
-            headers[name] = value
+            # The bytes the Worker sent, as upstream_headers() kept them: Starlette
+            # read them as Latin-1, and httpx encodes a str as ASCII, so a UTF-8
+            # ETag failed every conditional GET with a 502.
+            headers[name] = value.encode("latin-1")
     try:
         async with asyncio.timeout(FEED_DEADLINE):
             async with client.stream("GET", target, headers=headers) as upstream:
@@ -143,7 +226,7 @@ async def feed(request: Request, url: str | None = None, count: str | None = Non
                 if upstream.status_code >= 400:
                     return feed_error(f"Feed host returned HTTP {upstream.status_code}", 502)
                 body = bytearray()
-                async for chunk in upstream.aiter_bytes():
+                async for chunk in decoded_bytes(upstream):
                     body.extend(chunk)
                     if len(body) > FEED_MAX_BYTES:
                         return feed_error("Feed is larger than 25 MB", 502)
@@ -157,7 +240,12 @@ async def feed(request: Request, url: str | None = None, count: str | None = Non
         # A thread, so parsing a big feed doesn't stall the iTunes proxy requests
         # sharing this event loop.
         envelope = await asyncio.to_thread(
-            parse_feed, bytes(body), feed_count(count), url, str(upstream.url)
+            parse_feed,
+            bytes(body),
+            feed_count(count),
+            url,
+            str(upstream.url),
+            content_charset(upstream.headers.get("content-type", "")),
         )
     except FeedError as exc:
         return feed_error(str(exc), 502)
@@ -177,7 +265,13 @@ async def proxy(request: Request, url: str | None = None):
         client = request.app.state.client
         upstream = await client.send(
             client.build_request(
-                "GET", target, headers={"User-Agent": USER_AGENT, "Accept": "application/json"}
+                "GET",
+                target,
+                headers={
+                    "User-Agent": USER_AGENT,
+                    "Accept": "application/json",
+                    "Accept-Encoding": ACCEPT_ENCODING,
+                },
             ),
             stream=True,
         )
@@ -185,8 +279,13 @@ async def proxy(request: Request, url: str | None = None):
         return PlainTextResponse(BLOCKED_MESSAGE, status_code=400)
     except (httpx.HTTPError, httpx.InvalidURL, UnicodeError):
         return PlainTextResponse("Upstream request failed", status_code=502)
+    try:
+        content_decoder(upstream.headers.get("content-encoding", ""))
+    except httpx.DecodingError:
+        await upstream.aclose()
+        return PlainTextResponse("Upstream request failed", status_code=502)
     return StreamingResponse(
-        upstream.aiter_bytes(),
+        decoded_bytes(upstream),
         status_code=upstream.status_code,
         headers={"Content-Type": upstream.headers.get("content-type", "application/octet-stream")},
         background=BackgroundTask(upstream.aclose),
