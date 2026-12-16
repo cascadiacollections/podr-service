@@ -343,3 +343,43 @@ async def test_rss_description_with_unclosed_tags_is_linear(harness):
 async def test_rss_description_reads_the_text_not_the_markup(harness, channel, expected):
     harness.upstream.return_value = httpx.Response(200, text=f"<rss><channel>{channel}</channel>")
     assert await harness.service.rss_description("https://feed.test/rss") == expected
+
+
+@pytest.mark.parametrize("body", ["<html>Service Unavailable</html>", "", "null", "[1]"])
+async def test_a_200_that_is_not_a_json_object_is_not_cached(harness, body):
+    # It was cached for the TTL plus a day of staleness, and every request
+    # for that search or podcast was a 500 until it expired.
+    harness.upstream.return_value = httpx.Response(200, text=body)
+    assert (await harness.client.get("/?q=python")).status_code == 500
+    await harness.runtime.drain()
+    assert harness.runtime.cache == {}
+    assert harness.service.circuit.failures == 1
+    harness.upstream.return_value = httpx.Response(200, json=harness.payload)
+    response = await harness.client.get("/?q=python")
+    assert response.status_code == 200
+    assert response.json() == harness.payload
+
+
+def test_drain_returns_when_a_deferred_task_has_already_finished():
+    # A finished task stays in runtime.tasks until its done callback runs, and
+    # drain() spun on it without ever yielding to the loop. Any test whose
+    # deferred work finished before drain() (an analytics write after an
+    # error, for one) hung. A child process, so a regression fails, not hangs.
+    import subprocess
+    import sys
+
+    scenario = """
+import asyncio
+from podr.runtime import Runtime
+
+async def main():
+    runtime = Runtime()
+    finished = asyncio.ensure_future(asyncio.sleep(0))
+    await finished
+    runtime.tasks.add(finished)  # As if its discard callback were pending.
+    await runtime.drain()
+
+asyncio.run(main())
+"""
+    src = str(Path(__file__).parents[1] / "src")
+    subprocess.run([sys.executable, "-c", scenario], check=True, timeout=10, cwd=src)

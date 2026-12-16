@@ -239,3 +239,50 @@ async def test_transport_rejects_non_http_schemes():
     transport = PublicOnlyTransport(httpx.MockTransport(feed_host))
     with pytest.raises(BlockedDestination):
         await transport.handle_async_request(httpx.Request("GET", "ftp://example.com/"))
+
+
+async def trickling_server(head: bytes, drip: bytes):
+    """A local HTTP server that sends ``head`` and then ``drip`` every 20 ms, forever."""
+
+    async def serve(reader, writer):
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(head)
+        try:
+            while True:
+                await writer.drain()
+                await asyncio.sleep(0.02)
+                writer.write(drip)
+        except (ConnectionError, asyncio.CancelledError):
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    return server, server.sockets[0].getsockname()[1]
+
+
+@pytest.mark.parametrize(
+    ("head", "drip"),
+    [
+        # Headers that never end.
+        (b"HTTP/1.1 200 OK\r\nX-Slow: ", b"a"),
+        # A chunked body that never ends.
+        (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", b"1\r\n{\r\n"),
+    ],
+)
+async def test_proxy_route_has_a_total_deadline(monkeypatch, head, drip):
+    # Each read arrived well within the 30 s read timeout, so the request was
+    # held open for as long as the host kept trickling.
+    monkeypatch.setattr(container, "PROXY_DEADLINE", 0.3)
+    server, port = await trickling_server(head, drip)
+    async with server, httpx.AsyncClient(timeout=container.UPSTREAM_TIMEOUT) as upstream:
+        container.app.state.client = upstream
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=container.app), base_url="http://container"
+        ) as client:
+            async with asyncio.timeout(5):
+                try:
+                    response = await client.get("/", params={"url": f"http://127.0.0.1:{port}/"})
+                except TimeoutError:
+                    return  # The body was cut off part way, as a broken upstream is.
+            assert response.status_code == 502

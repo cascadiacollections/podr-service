@@ -19,8 +19,20 @@ def parse_integer(value: str | None, default: int) -> int: ...
 def parse_integer(value: str | None, default: None = None) -> int | None: ...
 def parse_integer(value: str | None, default: int | None = None) -> int | None:
     # Preserve JavaScript parseInt(..., 10), including inputs such as '15px'.
-    match = re.match(r"^\s*([+-]?[0-9]+)", value or "")
-    return int(match[1]) if match else default
+    match = re.match(r"^\s*([+-]?)0*([0-9]+)", value or "")
+    if not match:
+        return default
+    sign, digits = match.groups()
+    # int() refuses more than 4300 digits with ValueError, which was a 500 on
+    # every route that reads an integer. Every caller range-checks the result,
+    # so a number that long only needs to stay out of range.
+    if len(digits) > _INTEGER_DIGITS:
+        digits = "1" + "0" * _INTEGER_DIGITS
+    return int(sign + digits)
+
+
+# More than any bound a caller checks against (the largest is 2**63 - 1).
+_INTEGER_DIGITS = 30
 
 
 def query_text(value: str | None) -> str:

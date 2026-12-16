@@ -143,8 +143,11 @@ class Runtime:
             logger.exception("Background operation failed")
 
     async def drain(self):
-        while self.tasks:
-            await asyncio.gather(*list(self.tasks))
+        # Only unfinished tasks: a finished one stays in the set until its done
+        # callback runs, and awaiting gather() over finished tasks never yields
+        # to the loop to run it, so the old `while self.tasks` spun forever.
+        while pending := [task for task in self.tasks if not task.done()]:
+            await asyncio.gather(*pending)
 
     async def flag(self, name: str) -> bool:
         flags = self.binding("FLAGS")

@@ -72,6 +72,19 @@ class CircuitBreaker:
             self.state = "open"
 
 
+def _label(proxy: bool, breaker: bool) -> str:
+    if breaker:
+        return f"{'iTunes' if proxy else 'Podcast Index'} API error"
+    return "Feed error"
+
+
+def _json_object(body: str) -> bool:
+    # The first character, not json.loads: the caller parses the body anyway,
+    # and a second full parse of a large search result would spend the Worker's
+    # 10 ms CPU budget. An error page, an empty body or null all fail this.
+    return body.lstrip().startswith("{")
+
+
 class CachedUpstream:
     def __init__(self, runtime: Runtime, circuit: CircuitBreaker):
         self.runtime = runtime
@@ -124,12 +137,14 @@ class CachedUpstream:
                 url, proxy=proxy, headers=headers, header_only=header_only
             )
             if response.status >= 400:
-                if breaker:
-                    provider = "iTunes" if proxy else "Podcast Index"
-                    label = f"{provider} API error"
-                else:
-                    label = "Feed error"
+                label = _label(proxy, breaker)
                 raise UpstreamError(f"{label}: {response.status} {response.reason}")
+            # iTunes and Podcast Index answer with a JSON object. Anything else
+            # (an HTML error page, an empty body) was cached for the TTL plus a
+            # day of staleness, and every request for that URL was a 500 until
+            # it expired. A publisher feed read for its description is XML.
+            if not header_only and not _json_object(response.body):
+                raise UpstreamError(f"{_label(proxy, breaker)}: invalid response")
         except asyncio.CancelledError:
             if probe:
                 self.circuit.cancel_probe()

@@ -222,6 +222,44 @@ def test_durations_never_raise(value):
     assert isinstance(result, int) or result == value.strip()
 
 
+# --- Episode identity ---------------------------------------------------------
+
+identity_items = st.lists(
+    st.fixed_dictionaries(
+        {
+            "guid": st.sampled_from(["", "a", "b", "a#x"]),
+            "pubDate": st.sampled_from(["", "Wed, 01 Jan 2025 00:00:00 GMT", "soon", "2024-06-01"]),
+            "link": st.sampled_from(["", "https://cdn/1.mp3", "https://cdn/2.mp3"]),
+            "title": st.sampled_from(["", "One", "Two"]),
+        }
+    ),
+    max_size=12,
+)
+
+
+def render_identity(items: list[dict]) -> bytes:
+    body = "".join(
+        f"<item><title>{i['title']}</title><pubDate>{i['pubDate']}</pubDate>"
+        + (f"<guid>{i['guid']}</guid>" if i["guid"] else "")
+        + (f'<enclosure url="{i["link"]}"/>' if i["link"] else "")
+        + "</item>"
+        for i in items
+    )
+    return f"<rss><channel><title>T</title>{body}</channel></rss>".encode()
+
+
+@given(identity_items)
+def test_guids_are_distinct_and_survive_a_new_episode(items):
+    """Played marks and the queue are keyed by guid, so none may repeat, and a
+    new episode at the top must not change any other episode's guid."""
+    before = [i["guid"] for i in parse_feed(render_identity(items), FEED_MAX_COUNT)["items"]]
+    named = [guid for guid in before if guid]
+    assert len(set(named)) == len(named)
+    newest = {"guid": "new", "pubDate": "Fri, 01 Jan 9999 00:00:00 GMT", "link": "", "title": ""}
+    after = parse_feed(render_identity([newest, *items]), FEED_MAX_COUNT)["items"]
+    assert [i["guid"] for i in after] == ["new", *before]
+
+
 # --- Query-string validation -------------------------------------------------
 
 query_values = st.one_of(
@@ -230,6 +268,8 @@ query_values = st.one_of(
 
 
 @given(query_values)
+@example("9" * 5000)
+@example("-" + "0" * 5000 + "15")
 def test_validators_fail_only_with_api_error(value):
     # An APIError becomes a 400; any other exception is a 500.
     for validate in (query_text, search_limit, genre_id, podcast_id, feed_url, feed_count):
@@ -240,10 +280,18 @@ def test_validators_fail_only_with_api_error(value):
 
 
 @given(query_values, st.integers(min_value=-5, max_value=500))
+@example("0" * 5000 + "15px", 1)
 def test_parse_integer_reads_only_a_leading_integer(value, default):
     result = parse_integer(value, default)
-    match = re.match(r"\s*([+-]?[0-9]+)", value or "")
-    assert result == (int(match[1]) if match else default)
+    match = re.match(r"\s*([+-]?)0*([0-9]+)", value or "")
+    assert result == (int(match[1] + match[2]) if match else default)
+
+
+@given(st.integers(min_value=31, max_value=6000), st.sampled_from(["", "+", "-"]))
+def test_parse_integer_keeps_very_long_numbers_out_of_range(digits, sign):
+    result = parse_integer(sign + "9" * digits)
+    assert result is not None and abs(result) > 2**63
+    assert (result < 0) == (sign == "-")
 
 
 @given(query_values)
