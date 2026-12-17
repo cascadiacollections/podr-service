@@ -422,3 +422,134 @@ def test_a_date_without_a_time_sorts_with_the_dated_items():
         + item("ep3", "Thu, 05 Dec 2024")
     )
     assert [i["guid"] for i in parse_feed(xml, 2)["items"]] == ["ep3", "ep2"]
+
+
+# --- Size of the parsed tree -----------------------------------------------------
+# 24 MB of the shapes below, inside the 25 MB download cap, took 0.6 to 2.4 GB
+# of memory and up to 9 s of CPU before the parser counted nodes.
+
+BOMB_BYTES = 24 * 1024 * 1024
+
+
+@pytest.mark.parametrize(
+    ("unit", "message"),
+    [
+        (b"<item/>", "too many elements"),
+        (b"<x/>", "too many elements"),
+        (b"<x>", "too many elements"),  # nesting, never closed
+        (b"<item><guid>1</guid></item>", "too many elements"),
+    ],
+)
+def test_element_bombs_are_refused_before_the_tree_is_built(unit, message):
+    xml = rss((unit * (BOMB_BYTES // len(unit))).decode())
+    started = time.monotonic()
+    with pytest.raises(FeedError, match=message):
+        parse_feed(xml, 300)
+    assert time.monotonic() - started < 5
+
+
+def test_one_tag_with_millions_of_attributes_is_refused():
+    attributes = b" ".join(b"a%07x=''" % n for n in range(BOMB_BYTES // 12))
+    with pytest.raises(FeedError, match="too many attributes"):
+        parse_feed(rss("<x " + attributes.decode() + "/>"), 300)
+
+
+def test_attributes_count_towards_the_node_limit(monkeypatch):
+    import container_src.rss as rss_module
+
+    monkeypatch.setattr(rss_module, "MAX_NODES", 10)
+    assert parse_feed(rss(item("ep")), 10)["items"]  # 7 elements
+    with pytest.raises(FeedError, match="too many elements"):
+        parse_feed(rss('<x a="1" b="2" c="3" d="4"/>' + item("ep")), 10)
+
+
+def test_long_text_with_equals_signs_is_not_mistaken_for_attributes():
+    # Show notes full of URLs: one run without "<", but its "=" are text.
+    notes = "https://example.com/?a=1&amp;b=2 " * 20_000
+    data = parse_feed(rss(item("ep", extra=f"<description>{notes}</description>")), 10)
+    assert data["items"][0]["description"].startswith("https://example.com/?a=1&b=2")
+
+
+def test_only_the_returned_items_are_built(monkeypatch):
+    import container_src.rss as rss_module
+
+    built = []
+    real = rss_module._rss_item
+    monkeypatch.setattr(rss_module, "_rss_item", lambda *a: built.append(1) or real(*a))
+    dated = (item(f"ep{n}", f"Wed, 01 Jan 2025 00:00:{n % 60:02d} GMT") for n in range(5000))
+    xml = rss("".join(dated))
+    data = parse_feed(xml, 3)
+    assert len(data["items"]) == 3
+    assert len(built) == 3
+
+
+def test_a_large_realistic_feed_is_under_the_node_limit():
+    # About 2.8 KB and 19 elements and attributes an episode, as big hosted
+    # feeds are: 24 MB of them parse.
+    episode = (
+        "<item><title>Episode {n}</title><itunes:title>Episode {n}</itunes:title>"
+        "<description>{notes}</description><itunes:summary>{notes}</itunes:summary>"
+        "<content:encoded><![CDATA[<p>{notes}</p>]]></content:encoded>"
+        '<pubDate>Wed, 15 Jan 2025 12:00:00 GMT</pubDate><guid isPermaLink="false">{n}</guid>'
+        '<enclosure url="https://cdn.example.com/{n}.mp3?source=feed" length="1" '
+        'type="audio/mpeg"/><itunes:author>Host</itunes:author>'
+        '<itunes:image href="https://cdn.example.com/{n}.jpg"/>'
+        "<itunes:duration>3600</itunes:duration><itunes:explicit>false</itunes:explicit>"
+        "<itunes:episodeType>full</itunes:episodeType></item>"
+    )
+    notes = "Show notes. " * 60
+    one = episode.format(n=0, notes=notes)
+    count = BOMB_BYTES // len(one)
+    xml = rss(
+        "".join(episode.format(n=n, notes=notes) for n in range(count)),
+        '<title>Show</title><atom:link xmlns:atom="http://www.w3.org/2005/Atom" href="x"/>',
+    ).replace(b"<rss ", b'<rss xmlns:content="http://purl.org/rss/1.0/modules/content/" ')
+    assert len(xml) > 20 * 1024 * 1024
+    assert len(parse_feed(xml, 300)["items"]) == 300
+
+
+# --- Episode identity --------------------------------------------------------------
+
+
+def test_repeated_guids_get_suffixes_that_survive_new_episodes():
+    # The client keys played marks, resume positions and the queue by guid. It
+    # told repeats apart by list position, which every new episode shifts.
+    older = [
+        item("rerun", "Wed, 01 Jan 2025 00:00:00 GMT", '<enclosure url="https://cdn/a.mp3"/>'),
+        item("rerun", "Tue, 01 Jan 2024 00:00:00 GMT", '<enclosure url="https://cdn/b.mp3"/>'),
+        item("copy", "Mon, 01 Jan 2023 00:00:00 GMT"),
+        item("copy", "Mon, 01 Jan 2023 00:00:00 GMT"),
+        item("copy", "Mon, 01 Jan 2023 00:00:00 GMT"),
+    ]
+    before = [i["guid"] for i in parse_feed(rss("".join(older)), 10)["items"]]
+    assert len(set(before)) == len(before)
+    assert before[0] == "rerun"
+    assert before[2] == "copy"
+    assert before[1].startswith("rerun#")
+    assert before[3].startswith("copy#")
+    assert before[4] == before[3] + "-2"
+
+    newest = item("new", "Thu, 01 Jan 2026 00:00:00 GMT")
+    after = [i["guid"] for i in parse_feed(rss(newest + "".join(older)), 10)["items"]]
+    assert after == ["new", *before]
+
+
+def test_atom_xhtml_text_constructs_are_read():
+    # type="xhtml" puts the text inside a <div>; titles came back empty, and
+    # the client showed every episode as "Untitled episode".
+    div = '<div xmlns="http://www.w3.org/1999/xhtml">'
+    xml = (
+        '<feed xmlns="http://www.w3.org/2005/Atom">'
+        f'<title type="xhtml">{div}My <b>Show</b></div></title>'
+        f'<subtitle type="xhtml">{div}<p>About</p>\n<p>it</p></div></subtitle>'
+        f'<entry><id>1</id><title type="xhtml">{div}Episode <i>one</i></div></title>'
+        f'<content type="xhtml">{div}<p>Notes</p></div></content></entry>'
+        "<entry><id>2</id><title>Plain</title><summary>Text</summary></entry></feed>"
+    ).encode()
+    data = parse_feed(xml, 10)
+    assert data["feed"]["title"] == "My Show"
+    assert data["feed"]["description"] == "About it"
+    assert [(i["title"], i["description"]) for i in data["items"]] == [
+        ("Episode one", "Notes"),
+        ("Plain", "Text"),
+    ]

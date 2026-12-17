@@ -315,3 +315,20 @@ async def test_a_failing_rate_limiter_lets_requests_through(harness, caplog):
     response = await harness.client.get("/?q=test")
     assert response.status_code == 200
     assert "Rate limiter unavailable" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("path", "params"),
+    [
+        ("/podcast/" + "9" * 5000, {}),
+        ("/related", {"id": "9" * 5000}),
+        ("/", {"q": "python", "limit": "9" * 5000}),
+        ("/", {"q": "python", "genre": "-" + "9" * 5000}),
+        ("/feed", {"rss_url": "https://feeds.example/rss", "count": "9" * 5000}),
+    ],
+)
+async def test_integers_past_4300_digits_are_a_400(harness, path, params):
+    # int() refuses more than 4300 digits with ValueError, a 500 on every route.
+    response = await harness.client.get(path, params=params)
+    assert response.status_code in {400, 502}
+    assert response.text != "Internal Server Error"

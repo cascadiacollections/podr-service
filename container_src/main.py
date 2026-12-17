@@ -42,6 +42,11 @@ PERMANENT_REDIRECTS = {301, 308}
 # container 60 seconds, which has to cover a cold start and parsing too.
 UPSTREAM_TIMEOUT = httpx.Timeout(30, connect=10)
 FEED_DEADLINE = 40
+# The whole of a proxied request, headers and body. The Worker gives up after
+# 30 seconds, but this handler can't see that before it responds, so a host
+# trickling a byte every 29 seconds held the request and its connection here
+# indefinitely.
+PROXY_DEADLINE = 35
 BLOCKED_MESSAGE = "URL is not allowed"
 # [0-9]{1,10}: \d also matches other scripts' digits, and int() refuses more
 # than 4300 of them.
@@ -137,6 +142,21 @@ async def decoded_bytes(upstream: httpx.Response) -> AsyncIterator[bytes]:
                 break
     if head:
         raise httpx.DecodingError("Truncated deflate body")
+
+
+async def until(deadline: float, chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+    """``chunks``, cut off with TimeoutError at ``deadline`` (event loop time).
+
+    The timeout wraps each read rather than the loop, so it never fires while
+    the consumer holds a chunk.
+    """
+    while True:
+        try:
+            async with asyncio.timeout_at(deadline):
+                chunk = await anext(chunks)
+        except StopAsyncIteration:
+            return
+        yield chunk
 
 
 def feed_error(message: str, status: int) -> JSONResponse:
@@ -261,31 +281,43 @@ async def proxy(request: Request, url: str | None = None):
     target = http_url(url)
     if target is None:
         return PlainTextResponse("Invalid upstream URL", status_code=400)
+    deadline = asyncio.get_running_loop().time() + PROXY_DEADLINE
     try:
         client = request.app.state.client
-        upstream = await client.send(
-            client.build_request(
-                "GET",
-                target,
-                headers={
-                    "User-Agent": USER_AGENT,
-                    "Accept": "application/json",
-                    "Accept-Encoding": ACCEPT_ENCODING,
-                },
-            ),
-            stream=True,
-        )
+        async with asyncio.timeout_at(deadline):
+            upstream = await client.send(
+                client.build_request(
+                    "GET",
+                    target,
+                    headers={
+                        "User-Agent": USER_AGENT,
+                        "Accept": "application/json",
+                        "Accept-Encoding": ACCEPT_ENCODING,
+                    },
+                ),
+                stream=True,
+            )
     except BlockedDestination:
         return PlainTextResponse(BLOCKED_MESSAGE, status_code=400)
-    except (httpx.HTTPError, httpx.InvalidURL, UnicodeError):
+    except (httpx.HTTPError, httpx.InvalidURL, TimeoutError, UnicodeError):
         return PlainTextResponse("Upstream request failed", status_code=502)
     try:
         content_decoder(upstream.headers.get("content-encoding", ""))
     except httpx.DecodingError:
         await upstream.aclose()
         return PlainTextResponse("Upstream request failed", status_code=502)
+
+    async def body() -> AsyncIterator[bytes]:
+        # Closed here too: a body that fails part way never runs the
+        # background task, which left the upstream connection open.
+        try:
+            async for chunk in until(deadline, decoded_bytes(upstream)):
+                yield chunk
+        finally:
+            await upstream.aclose()
+
     return StreamingResponse(
-        decoded_bytes(upstream),
+        body(),
         status_code=upstream.status_code,
         headers={"Content-Type": upstream.headers.get("content-type", "application/octet-stream")},
         background=BackgroundTask(upstream.aclose),

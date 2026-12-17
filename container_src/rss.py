@@ -18,6 +18,8 @@ This runs in the container rather than the Worker: a big feed (Radiolab is about
 """
 
 import codecs
+import hashlib
+import heapq
 import html
 import re
 import xml.etree.ElementTree as ET
@@ -27,6 +29,21 @@ from urllib.parse import urljoin
 from xml.parsers import expat
 
 DESCRIPTION_LIMIT = 500
+# The most elements plus attributes a feed may have. ElementTree keeps about 100
+# bytes for each, so 25 MB of empty elements ("<x/>") built a 600 MB tree, and
+# 3.6 million empty "<item/>"s took 2.4 GB and 9 s to parse. Real feeds spend
+# well over 100 bytes of markup and text on each, so even a 25 MB one stays
+# far below this.
+MAX_NODES = 500_000
+# The node count can only be read once a start tag is complete, so one tag with
+# two million attributes still took 650 MB. "<" can't occur inside a tag, so a
+# run of text without one holds at most one tag; this caps the "=" in it.
+MAX_TAG_ATTRIBUTES = 50_000
+# How much of the document the parser takes at a time between node counts.
+_CHUNK = 64 * 1024
+# Runs long enough to hold MAX_TAG_ATTRIBUTES attributes (each is at least "a=''").
+_LONG_RUN = re.compile(rb"[^<]{65536,}")
+_LONG_TEXT_RUN = re.compile(r"[^<]{65536,}")
 
 ATOM = "{http://www.w3.org/2005/Atom}"
 ITUNES = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
@@ -69,25 +86,61 @@ def parse_feed(
     """
     document = _expat_input(xml, charset)
     _reject_entity_declarations(document)
-    try:
-        root = ET.fromstring(document)
-    except (ET.ParseError, ValueError) as exc:
-        raise FeedError(f"Feed is not valid XML: {exc}") from None
+    root = _tree(document)
 
     root_base = _base(root, url if base is None else base)
+    # Only the items returned are converted: building every item of a feed
+    # with hundreds of thousands of them took gigabytes.
     if root.tag == f"{ATOM}feed":
         feed = _atom_feed(root, root_base)
-        items = [_atom_entry(e, _base(e, root_base)) for e in root.iter(f"{ATOM}entry")]
+        entries = _newest(root.iter(f"{ATOM}entry"), count, _atom_published)
+        items = [_atom_entry(e, _base(e, root_base)) for e in entries]
     else:
         channel = root.find("channel") if root.tag == "rss" else None
         if channel is None:
             raise FeedError("Feed has no RSS channel or Atom feed element")
         channel_base = _base(channel, root_base)
         feed = _rss_channel(channel, channel_base)
-        items = [_rss_item(i, _base(i, channel_base)) for i in channel.iter("item")]
+        entries = _newest(channel.iter("item"), count, _rss_published)
+        items = [_rss_item(i, _base(i, channel_base)) for i in entries]
 
     feed["url"] = url
-    return {"status": "ok", "feed": feed, "items": _newest_first(items)[:count]}
+    return {"status": "ok", "feed": feed, "items": _distinct_guids(items)}
+
+
+def _tree(document: bytes | str) -> ET.Element:
+    """Parse the document, refusing one with more than MAX_NODES elements and
+    attributes before its tree can outgrow the container's memory."""
+    if isinstance(document, str):
+        crowded = any(
+            r[0].count("=") > MAX_TAG_ATTRIBUTES for r in _LONG_TEXT_RUN.finditer(document)
+        )
+    else:
+        crowded = any(r[0].count(b"=") > MAX_TAG_ATTRIBUTES for r in _LONG_RUN.finditer(document))
+    if crowded:
+        raise FeedError("Feed has too many attributes")
+    parser = ET.XMLPullParser(events=("start",))
+    root = None
+    nodes = 0
+    try:
+        for offset in range(0, len(document), _CHUNK):
+            parser.feed(document[offset : offset + _CHUNK])
+            for event in parser.read_events():
+                element = event[-1]
+                if isinstance(element, ET.Element):  # Always, for "start" events.
+                    root = element if root is None else root
+                    nodes += 1 + len(element.attrib)
+            if nodes > MAX_NODES:
+                break
+        else:
+            parser.close()
+    except (ET.ParseError, ValueError) as exc:
+        raise FeedError(f"Feed is not valid XML: {exc}") from None
+    if nodes > MAX_NODES:
+        raise FeedError("Feed has too many elements")
+    if root is None:  # close() reports a document without an element.
+        raise FeedError("Feed is not valid XML: no element found")
+    return root
 
 
 def _expat_input(xml: bytes, charset: str | None = None) -> bytes | str:
@@ -196,6 +249,15 @@ def _reject_entity_declarations(document: bytes | str) -> None:
 def _text(element, path: str) -> str:
     found = element.find(path) if element is not None else None
     return (found.text or "").strip() if found is not None else ""
+
+
+def _atom_text(element, path: str) -> str:
+    """An Atom text construct. type="xhtml" wraps its text in a <div>, which
+    _text() doesn't read, so those titles and summaries came back empty."""
+    found = element.find(path)
+    if found is None or found.get("type") != "xhtml":
+        return _text(element, path)
+    return _SPACE.sub(" ", "".join(found.itertext())).strip()
 
 
 def _base(element, inherited: str) -> str:
@@ -320,7 +382,7 @@ def _rss_item(item, base: str) -> dict:
     media = item.find(f"{MEDIA}content")
     source = enclosure if enclosure is not None else media
     audio = _url_attr(source, "url", base)
-    published, when = _date(_text(item, "pubDate"))
+    published, _ = _date(_text(item, "pubDate"))
     link = _url_text(item, "link", base)
     return {
         "title": _text(item, "title") or _text(item, f"{ITUNES}title"),
@@ -340,7 +402,6 @@ def _rss_item(item, base: str) -> dict:
             "length": source.get("length", "") if source is not None else "",
             "duration": _duration(_text(item, f"{ITUNES}duration")),
         },
-        "_when": when,
     }
 
 
@@ -354,52 +415,91 @@ def _atom_link(element, rel: str, base: str) -> dict:
 
 def _atom_feed(root, base: str) -> dict:
     return {
-        "title": _text(root, f"{ATOM}title"),
+        "title": _atom_text(root, f"{ATOM}title"),
         "link": _atom_link(root, "alternate", base).get("href", ""),
         "author": _text(root, f"{ATOM}author/{ATOM}name"),
-        "description": _plain(_text(root, f"{ATOM}subtitle")),
+        "description": _plain(_atom_text(root, f"{ATOM}subtitle")),
         "image": _url_text(root, f"{ATOM}logo", base) or _url_text(root, f"{ATOM}icon", base),
     }
 
 
 def _atom_entry(entry, base: str) -> dict:
     enclosure = _atom_link(entry, "enclosure", base)
-    published, when = _date(_text(entry, f"{ATOM}published") or _text(entry, f"{ATOM}updated"))
+    published, _ = _date(_atom_date_text(entry))
     link = _atom_link(entry, "alternate", base).get("href", "")
     audio = enclosure.get("href", "")
     return {
-        "title": _text(entry, f"{ATOM}title"),
+        "title": _atom_text(entry, f"{ATOM}title"),
         "pubDate": published,
         "link": link,
         "guid": _text(entry, f"{ATOM}id") or audio or link,
         "author": _text(entry, f"{ATOM}author/{ATOM}name"),
         "thumbnail": "",
-        "description": _plain(_text(entry, f"{ATOM}summary") or _text(entry, f"{ATOM}content")),
+        "description": _plain(
+            _atom_text(entry, f"{ATOM}summary") or _atom_text(entry, f"{ATOM}content")
+        ),
         "enclosure": {
             "link": audio,
             "type": enclosure.get("type", ""),
             "length": enclosure.get("length", ""),
             "duration": _duration(_text(entry, f"{ITUNES}duration")),
         },
-        "_when": when,
     }
 
 
-def _newest_first(items: list[dict]) -> list[dict]:
-    # sorted() is stable, so equal dates keep feed order, and undated items keep
-    # their relative order after every dated one. Future dates sort as now: only
-    # the order is clamped, so pubDate still shows what the publisher wrote.
+def _rss_published(item) -> datetime | None:
+    return _date(_text(item, "pubDate"))[1]
+
+
+def _atom_date_text(entry) -> str:
+    return _text(entry, f"{ATOM}published") or _text(entry, f"{ATOM}updated")
+
+
+def _atom_published(entry) -> datetime | None:
+    return _date(_atom_date_text(entry))[1]
+
+
+def _newest(elements, count: int, published) -> list:
+    """The newest ``count`` items, newest first.
+
+    nsmallest is sorted()[:count], so it is stable: equal dates keep feed order,
+    and undated items keep their relative order after every dated one. Future
+    dates sort as now: only the order is clamped, so pubDate still shows what
+    the publisher wrote.
+    """
     now = datetime.now(UTC)
-    ordered = sorted(
-        items,
-        key=lambda item: (
-            item["_when"] is None,
-            -min(item["_when"] or _EPOCH, now).timestamp(),
-        ),
-    )
-    for item in ordered:
-        del item["_when"]
-    return ordered
+
+    def order(element) -> tuple[bool, float]:
+        when = published(element)
+        return when is None, -min(when or _EPOCH, now).timestamp()
+
+    return heapq.nsmallest(count, elements, key=order)
+
+
+def _distinct_guids(items: list[dict]) -> list[dict]:
+    """Give each repeat of a guid a suffix of its own, so no two items share one.
+
+    The client keys played marks, resume positions and the queue by guid, and
+    feeds do repeat them (a rerun, a copied item). Left alone, the client tells
+    repeats apart by list position, which shifts with every new episode, so
+    their marks were lost on refresh. The first item keeps its guid as before;
+    a repeat's suffix comes from its audio URL, else its date, else its title,
+    so it stays the same however many episodes come out after it.
+    """
+    used: set[str] = set()
+    for item in items:
+        guid = item["guid"]
+        if guid in used:
+            what = item["enclosure"]["link"] or item["pubDate"] or item["title"]
+            stem = f"{guid}#{hashlib.sha256(what.encode()).hexdigest()[:12]}"
+            guid, n = stem, 1
+            while guid in used:  # Identical repeats: numbered in feed order.
+                n += 1
+                guid = f"{stem}-{n}"
+            item["guid"] = guid
+        if guid:
+            used.add(guid)
+    return items
 
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
