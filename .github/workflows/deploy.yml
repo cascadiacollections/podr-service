@@ -6,7 +6,6 @@ on:
     branches: [main]
 permissions:
   contents: read
-  deployments: write
 concurrency:
   group: deploy-production
   cancel-in-progress: false
@@ -21,8 +20,12 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Write scopes live on the job, not the workflow (Scorecard Token-Permissions).
+    permissions:
+      contents: read
+      deployments: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -30,7 +33,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
           python-version: '3.13'
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
       - name: Install locked dependencies
