@@ -90,10 +90,11 @@ def parse_feed(
 
     root_base = _base(root, url if base is None else base)
     # Only the items returned are converted: building every item of a feed
-    # with hundreds of thousands of them took gigabytes.
+    # with hundreds of thousands of them took gigabytes. Only direct children
+    # are episodes; content and extensions can embed entries of their own.
     if root.tag == f"{ATOM}feed":
         feed = _atom_feed(root, root_base)
-        entries = _newest(root.iter(f"{ATOM}entry"), count, _atom_published)
+        entries = _newest(root.iterfind(f"{ATOM}entry"), count, _atom_published)
         items = [_atom_entry(e, _base(e, root_base)) for e in entries]
     else:
         channel = root.find("channel") if root.tag == "rss" else None
@@ -101,7 +102,7 @@ def parse_feed(
             raise FeedError("Feed has no RSS channel or Atom feed element")
         channel_base = _base(channel, root_base)
         feed = _rss_channel(channel, channel_base)
-        entries = _newest(channel.iter("item"), count, _rss_published)
+        entries = _newest(channel.iterfind("item"), count, _rss_published)
         items = [_rss_item(i, _base(i, channel_base)) for i in entries]
 
     feed["url"] = url

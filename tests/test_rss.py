@@ -85,6 +85,31 @@ def test_atom_feed():
     assert data["items"][1]["enclosure"]["link"] == "https://cdn/a.mp3"
 
 
+def test_atom_does_not_count_entries_embedded_in_content():
+    xml = b"""<feed xmlns="http://www.w3.org/2005/Atom">
+      <title>Atom Show</title>
+      <entry><title>Episode</title><id>urn:episode</id><updated>2026-01-01T00:00:00Z</updated>
+        <content type="application/atom+xml">
+          <entry><title>Quoted entry</title><id>urn:quoted</id>
+            <updated>2026-02-01T00:00:00Z</updated></entry>
+        </content>
+      </entry>
+    </feed>"""
+
+    assert [i["guid"] for i in parse_feed(xml, 1)["items"]] == ["urn:episode"]
+
+
+def test_rss_does_not_count_items_embedded_in_extensions():
+    xml = rss(
+        item("episode", "Thu, 01 Jan 2026 00:00:00 GMT"),
+        '<title>Show</title><extra:archive xmlns:extra="urn:archive">'
+        + item("archived", "Sun, 01 Feb 2026 00:00:00 GMT")
+        + "</extra:archive>",
+    )
+
+    assert [i["guid"] for i in parse_feed(xml, 1)["items"]] == ["episode"]
+
+
 def test_cdata_and_html_descriptions_become_capped_plain_text():
     body = "<p>Hello &amp; <b>welcome</b></p>" + "x" * 1000
     xml = rss(item("ep", extra=f"<description><![CDATA[{body}]]></description>"))
