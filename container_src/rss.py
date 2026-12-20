@@ -64,7 +64,7 @@ _MONTHS = {
 }
 _MONTH_WORD = re.compile(r"\b[A-Za-z]{3,}\b\.?")
 _TWELVE_HOUR = re.compile(r"\b(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp])\.?[Mm]\b\.?")
-_DATE_ONLY = re.compile(r"^(?:[A-Za-z]+\.?,?\s+)?\d{1,2}\s+[A-Za-z]{3}\s+\d{2,4}$")
+_DATE_ONLY = re.compile(r"^(?:[A-Za-z]+\.?,?\s+)?(\d{1,2}\s+[A-Za-z]{3}\s+\d{2,4})$")
 _EXPAT_ENCODINGS = {"UTF-8", "UTF-16", "UTF-16BE", "UTF-16LE", "ISO-8859-1", "US-ASCII"}
 # Python codecs that no document is written in. punycode decodes in quadratic
 # time, so a feed declaring it held a parse thread for minutes per megabyte.
@@ -326,8 +326,9 @@ def _rfc822(value: str) -> str:
     """
     value = _MONTH_WORD.sub(_month_abbreviation, value)
     value = _TWELVE_HOUR.sub(_twenty_four_hour, value)
-    if _DATE_ONLY.match(value):
-        value += " 12:00:00 +0000"
+    if date_only := _DATE_ONLY.match(value):
+        # email.utils only skips nonstandard weekdays when followed by a comma.
+        value = date_only[1] + " 12:00:00 +0000"
     return value
 
 
