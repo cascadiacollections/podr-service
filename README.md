@@ -148,6 +148,16 @@ rows and makes `(query_hash, date, country)` unique so country counts and atomic
 upserts work. Empty country denotes global/unknown origin. Existing installations
 must apply 0003 before deploying this Python version with DB enabled.
 
+## Local proxy image smoke test
+
+On Linux with local rootless Podman and `just`, run `just podman-smoke`.
+It builds the existing `Dockerfile` without a deployment tag, then checks
+`/health` and parses a fixed RSS feed through `/feed` inside the image. The
+smoke container has no network, host mounts or published ports. It exercises
+ASGI routes, not the Uvicorn listener or the Cloudflare Worker. Only the image
+build needs network access for base images and dependencies; build layers stay
+in local Podman storage.
+
 ## Deployment
 
 CI runs lint, formatting, tests, Worker dry-run packaging and a container build.

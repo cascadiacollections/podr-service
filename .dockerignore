@@ -3,3 +3,5 @@
 !uv.lock
 !container_src/
 !container_src/main.py
+!container_src/rss.py
+!container_src/egress.py
