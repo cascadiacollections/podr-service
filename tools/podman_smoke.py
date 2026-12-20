@@ -1,9 +1,13 @@
 """Exercise the built proxy app without a listener or upstream network."""
 
 import asyncio
+from importlib import import_module
 
 import httpx
-from main import app
+from fastapi import FastAPI
+
+# The Dockerfile installs the proxy as top-level main, not container_src.main.
+app: FastAPI = import_module("main").app
 
 FEED_URL = "https://fixture.invalid/show.xml"
 RSS = b"""<rss version="2.0"><channel><title>Smoke Show</title>
