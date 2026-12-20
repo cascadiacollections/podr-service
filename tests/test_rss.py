@@ -205,6 +205,18 @@ def test_relative_urls_default_to_the_requested_url():
     assert parse_feed(xml, 10)["items"][0]["enclosure"]["link"] == "a.mp3"
 
 
+def test_rss_image_url_inherits_xml_base_from_image():
+    xml = rss(
+        "",
+        '<title>Show</title><image xml:base="assets/">'
+        '<url xml:base="covers/">show.png</url></image>',
+    )
+
+    data = parse_feed(xml, 10, "https://feeds.example/show/rss")
+
+    assert data["feed"]["image"] == "https://feeds.example/show/assets/covers/show.png"
+
+
 def test_atom_xml_base_is_inherited_and_nested():
     xml = b"""<feed xmlns="http://www.w3.org/2005/Atom" xml:base="https://site.example/podcast/">
       <title>Atom Show</title><link href="home"/><logo>img/logo.png</logo>

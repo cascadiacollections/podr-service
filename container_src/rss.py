@@ -367,13 +367,14 @@ def _duration(value: str) -> int | str:
 
 
 def _rss_channel(channel, base: str) -> dict:
+    image = channel.find("image")
     return {
         "title": _text(channel, "title"),
         "link": _url_text(channel, "link", base),
         "author": _text(channel, f"{ITUNES}author"),
         "description": _plain(_text(channel, "description") or _text(channel, f"{ITUNES}summary")),
         "image": _url_attr(channel.find(f"{ITUNES}image"), "href", base)
-        or _url_text(channel, "image/url", base),
+        or _url_text(image, "url", _base(image, base)),
     }
 
 
