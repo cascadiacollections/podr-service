@@ -1,4 +1,4 @@
-FROM python:3.14-slim
+FROM docker.io/library/python:3.14-slim
 COPY --from=ghcr.io/astral-sh/uv:0.10.9 /uv /usr/local/bin/uv
 WORKDIR /app
 # Build on the base image's interpreter only. Without this, a uv.lock that excludes
