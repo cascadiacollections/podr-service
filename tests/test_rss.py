@@ -83,6 +83,33 @@ def test_atom_feed():
         ("urn:a", "2026-01-01T00:00:00Z"),
     ]
     assert data["items"][1]["enclosure"]["link"] == "https://cdn/a.mp3"
+    assert data["items"][1]["author"] == ""
+
+
+def test_atom_entry_author_uses_entry_then_source_then_feed():
+    xml = b"""<feed xmlns="http://www.w3.org/2005/Atom">
+      <title>Atom Show</title><id>urn:feed</id><updated>2026-01-01T00:00:00Z</updated>
+      <author><name>Feed Host</name></author>
+      <entry><title>Original</title><id>urn:original</id><updated>2026-01-01T00:00:00Z</updated>
+        <author><name>Episode Host</name></author>
+        <source><author><name>Source Host</name></author></source>
+      </entry>
+      <entry><title>Imported</title><id>urn:imported</id><updated>2026-01-01T00:00:00Z</updated>
+        <source><author><name>Source Host</name></author></source>
+      </entry>
+      <entry><title>Regular</title><id>urn:regular</id><updated>2026-01-01T00:00:00Z</updated>
+        <source><title>Source Show</title></source>
+      </entry>
+    </feed>"""
+
+    data = parse_feed(xml, 10)
+
+    assert data["feed"]["author"] == "Feed Host"
+    assert {entry["guid"]: entry["author"] for entry in data["items"]} == {
+        "urn:original": "Episode Host",
+        "urn:imported": "Source Host",
+        "urn:regular": "Feed Host",
+    }
 
 
 def test_atom_does_not_count_entries_embedded_in_content():

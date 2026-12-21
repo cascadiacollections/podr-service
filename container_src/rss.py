@@ -95,7 +95,7 @@ def parse_feed(
     if root.tag == f"{ATOM}feed":
         feed = _atom_feed(root, root_base)
         entries = _newest(root.iterfind(f"{ATOM}entry"), count, _atom_published)
-        items = [_atom_entry(e, _base(e, root_base)) for e in entries]
+        items = [_atom_entry(e, _base(e, root_base), feed["author"]) for e in entries]
     else:
         channel = root.find("channel") if root.tag == "rss" else None
         if channel is None:
@@ -426,7 +426,7 @@ def _atom_feed(root, base: str) -> dict:
     }
 
 
-def _atom_entry(entry, base: str) -> dict:
+def _atom_entry(entry, base: str, feed_author: str) -> dict:
     enclosure = _atom_link(entry, "enclosure", base)
     published, _ = _date(_atom_date_text(entry))
     link = _atom_link(entry, "alternate", base).get("href", "")
@@ -436,7 +436,10 @@ def _atom_entry(entry, base: str) -> dict:
         "pubDate": published,
         "link": link,
         "guid": _text(entry, f"{ATOM}id") or audio or link,
-        "author": _text(entry, f"{ATOM}author/{ATOM}name"),
+        # Atom entries inherit attribution from their source, then their feed.
+        "author": _text(entry, f"{ATOM}author/{ATOM}name")
+        or _text(entry, f"{ATOM}source/{ATOM}author/{ATOM}name")
+        or feed_author,
         "thumbnail": "",
         "description": _plain(
             _atom_text(entry, f"{ATOM}summary") or _atom_text(entry, f"{ATOM}content")
