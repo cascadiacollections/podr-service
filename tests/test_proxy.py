@@ -300,6 +300,116 @@ async def test_corrupt_gzip_is_a_502():
     assert response.json()["message"] == "Could not download the feed"
 
 
+async def test_multi_member_gzip_is_fully_decoded():
+    import gzip
+
+    part1 = gzip.compress(b"<rss><channel><title>Split</title>")
+    part2 = gzip.compress(b"<item><guid>ep-2</guid><title>Second</title></item></channel></rss>")
+    combined = part1 + part2
+
+    class SplitStream(httpx.AsyncByteStream):
+        def __init__(self, chunks: list[bytes]):
+            self.chunks = chunks
+
+        async def __aiter__(self):
+            for chunk in self.chunks:
+                yield chunk
+
+    for chunks in ([combined], [part1, part2], [bytes([b]) for b in combined]):
+
+        def handler(request, chunks=chunks):
+            return httpx.Response(
+                200, stream=SplitStream(chunks), headers={"content-encoding": "gzip"}
+            )
+
+        upstream, client = await container_client(handler)
+        async with upstream, client:
+            feed = await client.get("/feed", params={"url": "https://feeds/multi.xml"})
+            proxied = await client.get("/", params={"url": "https://feeds/multi.xml"})
+        assert feed.status_code == 200
+        assert feed.json()["feed"]["title"] == "Split"
+        assert feed.json()["items"][0]["guid"] == "ep-2"
+        assert b"<guid>ep-2</guid>" in proxied.content
+
+
+async def test_multi_member_gzip_bomb_stays_bounded(monkeypatch):
+    import gzip
+
+    bomb = gzip.compress(b"<rss>") + gzip.compress(bytes(64 << 20))
+    response, peak = await gzip_bomb_peak(
+        "https://feeds/bomb-multi.xml", "/feed", "gzip", bomb, monkeypatch
+    )
+    assert response.status_code == 502
+    assert response.json()["message"] == "Feed is larger than 25 MB"
+    assert peak < 16 << 20
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "deflate", "deflate-raw"])
+async def test_truncated_compressed_body_is_rejected(encoding):
+    import gzip
+    import zlib
+
+    xml = b"<rss><channel><title>Packed</title><item><guid>1</guid></item></channel></rss>"
+    if encoding == "gzip":
+        # Missing the trailing CRC32/ISIZE bytes after valid XML bytes.
+        body = gzip.compress(xml)[:-4]
+    elif encoding == "deflate":
+        body = zlib.compress(xml)[:-2]
+    else:
+        packer = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+        body, encoding = (packer.compress(xml) + packer.flush())[:-3], "deflate"
+
+    def handler(request):
+        return httpx.Response(
+            200, stream=httpx.ByteStream(body), headers={"content-encoding": encoding}
+        )
+
+    upstream, client = await container_client(handler)
+    async with upstream, client:
+        response = await client.get("/feed", params={"url": "https://feeds/trunc.xml"})
+    assert response.status_code == 502
+    assert response.json()["message"] == "Could not download the feed"
+
+
+async def test_identity_prefixed_raw_deflate_decodes():
+    import zlib
+
+    xml = b"<rss><channel><title>Raw</title></channel></rss>"
+    packer = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+    body = packer.compress(xml) + packer.flush()
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            stream=httpx.ByteStream(body),
+            headers={"content-encoding": "identity, deflate"},
+        )
+
+    upstream, client = await container_client(handler)
+    async with upstream, client:
+        response = await client.get("/feed", params={"url": "https://feeds/raw.xml"})
+    assert response.status_code == 200
+    assert response.json()["feed"]["title"] == "Raw"
+
+
+async def test_exact_decode_step_compressed_body_decodes():
+    import gzip
+    import zlib
+
+    from container_src.main import DECODE_STEP, decoded_bytes
+
+    payload = b"A" * DECODE_STEP
+    for encoding, body in [
+        ("gzip", gzip.compress(payload)),
+        ("deflate", zlib.compress(payload)),
+    ]:
+        response = httpx.Response(
+            200, stream=httpx.ByteStream(body), headers={"content-encoding": encoding}
+        )
+        decoded = b"".join([chunk async for chunk in decoded_bytes(response)])
+        assert decoded == payload
+
+
 async def test_non_ascii_validators_reach_the_feed_host_unchanged():
     # The bytes upstream_headers() handed the Worker, sent back as they were.
     etag = '"café’"'.encode()
