@@ -341,7 +341,9 @@ def _date(value: str) -> tuple[str, datetime | None]:
         parsed = parsedate_to_datetime(_rfc822(value))
     except (TypeError, ValueError, IndexError):
         try:
-            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            # RFC 3339 permits lowercase "z", which fromisoformat rejects.
+            iso = value[:-1] + "+00:00" if value.endswith(("Z", "z")) else value
+            parsed = datetime.fromisoformat(iso)
         except ValueError:
             return value, None
     if parsed.tzinfo is None:
