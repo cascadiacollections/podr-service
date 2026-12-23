@@ -101,16 +101,25 @@ class Runtime:
 
         async def call(upstream):
             app.state.client = upstream
+            # Preserve raw validator header bytes as Latin-1, matching the Fetch API
+            # in Workers and container_src/main.py: httpx otherwise encodes str request
+            # headers as ASCII (raising UnicodeEncodeError) and decodes response headers
+            # as UTF-8 (corrupting non-ASCII ETags).
+            raw_headers = httpx.Headers(headers, encoding="latin-1") if headers else None
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url="http://container"
             ) as container:
-                response = await container.get(path, params=params, headers=headers)
+                response = await container.get(path, params=params, headers=raw_headers)
+            raw_meta = {
+                name.lower().decode("latin-1"): value.decode("latin-1")
+                for name, value in response.headers.raw
+            }
             return FetchResult(
                 response.text,
                 response.status_code,
                 response.reason_phrase,
                 response.headers.get("content-type", "application/json"),
-                {name: value for name in UPSTREAM_META if (value := response.headers.get(name))},
+                {name: value for name in UPSTREAM_META if (value := raw_meta.get(name))},
             )
 
         if self.client is not None:

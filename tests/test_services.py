@@ -295,6 +295,17 @@ async def test_real_sql_migrations_tracking_and_geo_fallback(harness):
         "python podcasts"
     ]
     assert (await harness.client.get("/suggest?q=p")).json()["suggestions"] == []
+    # SQL LIKE wildcards in prefix must match literally, not enumerate all queries.
+    await analytics.track_query("100% science", "us")
+    await analytics.track_query("1000 ways", "us")
+    await analytics.track_query("c_sharp", "us")
+    await analytics.track_query("c+sharp", "us")
+    await analytics.track_query(r"a\b test", "us")
+    assert await analytics.suggestions("%%", 10) == []
+    assert await analytics.suggestions("__", 10) == []
+    assert await analytics.suggestions("100%", 10) == ["100% science"]
+    assert await analytics.suggestions("c_", 10) == ["c_sharp"]
+    assert await analytics.suggestions(r"a\b", 10) == [r"a\b test"]
     connection.close()
 
 
