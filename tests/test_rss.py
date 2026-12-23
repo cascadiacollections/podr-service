@@ -472,6 +472,8 @@ def test_unclosed_angle_brackets_in_a_description_strip_in_linear_time():
         ("Wed, 15 Jan 2026 12:00:00 -0500", "2026-01-15T17:00:00Z"),
         ("Thu, 05 May 2024 10:00:00 MST", "2024-05-05T17:00:00Z"),
         ("Thu, 05 Mars 2024 10:00:00 +0000", "Thu, 05 Mars 2024 10:00:00 +0000"),
+        # RFC 3339 allows lowercase "t" and "z".
+        ("2026-01-15t12:00:00z", "2026-01-15T12:00:00Z"),
     ],
 )
 def test_common_rfc_822_variants_are_read(date, expected):
