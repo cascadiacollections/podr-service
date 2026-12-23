@@ -2,10 +2,13 @@
 
 import asyncio
 import ipaddress
+import ssl
+import subprocess
 
 import httpx
 import pytest
 
+import container_src.egress as egress
 import container_src.main as container
 from container_src.egress import BlockedDestination, PublicOnlyTransport, is_public
 from container_src.main import app
@@ -322,3 +325,163 @@ async def test_proxy_route_has_a_total_deadline(monkeypatch, head, drip):
                 except TimeoutError:
                     return  # The body was cut off part way, as a broken upstream is.
             assert response.status_code == 502
+
+
+def _make_cert(tmp_path, host: str):
+    cert = tmp_path / f"{host}.pem"
+    key = tmp_path / f"{host}.key"
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-keyout",
+            str(key),
+            "-out",
+            str(cert),
+            "-days",
+            "1",
+            "-nodes",
+            "-subj",
+            f"/CN={host}",
+            "-addext",
+            f"subjectAltName=DNS:{host}",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    return cert, key
+
+
+@pytest.fixture
+def tls_virtual_hosts(tmp_path):
+    cert_a, key_a = _make_cert(tmp_path, "a.example")
+    cert_b, key_b = _make_cert(tmp_path, "b.example")
+    bundle = tmp_path / "bundle.pem"
+    bundle.write_text(cert_a.read_text() + cert_b.read_text())
+    return {
+        "a": (cert_a, key_a),
+        "b": (cert_b, key_b),
+        "bundle": bundle,
+    }
+
+
+async def _start_sni_server(contexts: dict[str, ssl.SSLContext], default_ctx: ssl.SSLContext):
+    seen_sni: list[str | None] = []
+    sni_by_ssl: dict[object, str | None] = {}
+
+    def sni_callback(sock, server_name, _ctx):
+        seen_sni.append(server_name)
+        sni_by_ssl[sock] = server_name
+        if server_name in contexts:
+            sock.context = contexts[server_name]
+
+    default_ctx.sni_callback = sni_callback
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        ssl_obj = writer.get_extra_info("ssl_object")
+        negotiated = sni_by_ssl.get(ssl_obj)
+        try:
+            while True:
+                head = await reader.readuntil(b"\r\n\r\n")
+                lines = head.decode("latin-1").split("\r\n")
+                path = lines[0].split(" ")[1]
+                host_header = ""
+                for line in lines[1:]:
+                    if line.lower().startswith("host:"):
+                        host_header = line.split(":", 1)[1].strip().split(":", 1)[0]
+                if negotiated is not None and host_header != negotiated:
+                    status = "421 Misdirected Request"
+                    body = f"sni={negotiated} host={host_header}".encode()
+                    extra = ""
+                elif path == "/moved":
+                    status = "301 Moved Permanently"
+                    body = b""
+                    port = writer.get_extra_info("sockname")[1]
+                    extra = f"Location: https://b.example:{port}/target\r\n"
+                else:
+                    status = "200 OK"
+                    body = f"{negotiated}:{path}".encode()
+                    extra = ""
+                writer.write(
+                    f"HTTP/1.1 {status}\r\n"
+                    f"Content-Length: {len(body)}\r\n"
+                    "Connection: keep-alive\r\n"
+                    f"{extra}\r\n".encode()
+                    + body
+                )
+                await writer.drain()
+                if b"connection: close" in head.lower():
+                    break
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0, ssl=default_ctx)
+    return server, server.sockets[0].getsockname()[1], seen_sni
+
+
+async def test_https_pinned_connections_are_not_reused_across_hostnames(
+    monkeypatch, tls_virtual_hosts
+):
+    """A pooled TLS connection to an IP must not bypass cert verification for another host."""
+    cert_a, key_a = tls_virtual_hosts["a"]
+    server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ctx.load_cert_chain(cert_a, key_a)
+    client_ctx = ssl.create_default_context(cafile=str(cert_a))
+
+    server, port, seen_sni = await _start_sni_server({}, server_ctx)
+    monkeypatch.setattr(egress, "is_public", lambda _addr: True)
+
+    async def resolver(_host: str, _port: int) -> list[str]:
+        return ["127.0.0.1"]
+
+    transport = PublicOnlyTransport(httpx.AsyncHTTPTransport(verify=client_ctx), resolver)
+    async with server, httpx.AsyncClient(transport=transport) as client:
+        first = await client.get(f"https://a.example:{port}/1")
+        assert first.status_code == 200
+        assert first.text == "a.example:/1"
+        # b.example resolves to the same IP, but the server cert is only valid for a.example.
+        with pytest.raises(httpx.ConnectError):
+            await client.get(f"https://b.example:{port}/2")
+    assert seen_sni == ["a.example", "b.example"]
+
+
+async def test_https_sni_virtual_hosts_on_shared_ip_do_not_misdirect(
+    monkeypatch, tls_virtual_hosts
+):
+    """Distinct HTTPS hostnames sharing an IP must each negotiate their own SNI."""
+    cert_a, key_a = tls_virtual_hosts["a"]
+    cert_b, key_b = tls_virtual_hosts["b"]
+    ctx_a = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx_a.load_cert_chain(cert_a, key_a)
+    ctx_b = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx_b.load_cert_chain(cert_b, key_b)
+    client_ctx = ssl.create_default_context(cafile=str(tls_virtual_hosts["bundle"]))
+
+    server, port, seen_sni = await _start_sni_server(
+        {"a.example": ctx_a, "b.example": ctx_b}, ctx_a
+    )
+    monkeypatch.setattr(egress, "is_public", lambda _addr: True)
+
+    async def resolver(_host: str, _port: int) -> list[str]:
+        return ["127.0.0.1"]
+
+    transport = PublicOnlyTransport(httpx.AsyncHTTPTransport(verify=client_ctx), resolver)
+    async with server, httpx.AsyncClient(transport=transport, follow_redirects=True) as client:
+        first = await client.get(f"https://a.example:{port}/1")
+        assert first.status_code == 200
+        assert first.text == "a.example:/1"
+
+        second = await client.get(f"https://b.example:{port}/2")
+        assert second.status_code == 200
+        assert second.text == "b.example:/2"
+
+        redirected = await client.get(f"https://a.example:{port}/moved")
+        assert redirected.status_code == 200
+        assert redirected.text == "b.example:/target"
+    assert seen_sni == ["a.example", "b.example", "a.example", "b.example"]

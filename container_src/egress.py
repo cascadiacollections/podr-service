@@ -108,10 +108,19 @@ class PublicOnlyTransport(httpx.AsyncBaseTransport):
         # and sni_hostname keeps TLS verifying the certificate against the hostname.
         # httpx reattaches the original request to the response, so response.url and
         # redirect resolution still see the hostname, not the address.
+        #
+        # Because the pinned URL carries the IP address, httpcore pools connections
+        # by (scheme, ip, port) and ignores sni_hostname. Closing HTTPS connections
+        # prevents a later request for another host on the same IP from reusing an
+        # earlier TLS session (which would bypass cert verification or hit HTTP 421).
+        headers = request.headers
+        if url.scheme == "https":
+            headers = httpx.Headers(request.headers)
+            headers["connection"] = "close"
         pinned = httpx.Request(
             request.method,
             url.copy_with(host=str(address)),
-            headers=request.headers,
+            headers=headers,
             stream=request.stream,
             extensions={**request.extensions, "sni_hostname": ascii_host},
         )
