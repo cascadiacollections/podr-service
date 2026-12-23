@@ -271,3 +271,33 @@ async def test_feed_blocked_destination_is_a_400_not_a_stale_copy(harness):
 
     assert response.status_code == 400
     assert "URL is not allowed" in response.text
+
+
+@pytest.mark.parametrize("etag", ['"café’"'.encode(), b'"caf\xe9"'])
+async def test_feed_refetch_preserves_non_ascii_etag_bytes(harness, etag):
+    seen = []
+
+    def handler(request):
+        raw = dict(request.headers.raw)
+        seen.append(raw)
+        if raw.get(b"if-none-match") == etag:
+            return httpx.Response(304, headers=[(b"etag", etag)])
+        return httpx.Response(200, content=RSS, headers=[(b"etag", etag)])
+
+    harness.upstream.side_effect = handler
+    first = await harness.client.get("/feed", params={"rss_url": FEED})
+    await harness.runtime.drain()
+    assert first.status_code == 200
+    entry = cached_entry(harness)
+    assert entry.etag.encode("latin-1") == etag
+
+    entry.stored_at -= 3600
+    again = await harness.client.get("/feed", params={"rss_url": FEED})
+    await harness.runtime.drain()
+
+    assert again.status_code == 200
+    assert again.content == first.content
+    assert again.headers["x-cache"] == "HIT"
+    assert len(seen) == 2
+    assert seen[1][b"if-none-match"] == etag
+    assert time.time() - cached_entry(harness).stored_at < 5

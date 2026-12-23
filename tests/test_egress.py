@@ -89,6 +89,42 @@ async def test_public_feed_is_fetched_from_the_address_that_was_checked():
     assert request.extensions["sni_hostname"] == "feeds.example.com"
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://straße.example/x.xml",
+        "https://xn--strae-oqa.example/x.xml",
+    ],
+)
+async def test_idn_host_resolves_and_pins_sni_using_punycode(url):
+    seen_requests = []
+    resolved_hosts = []
+
+    def handler(request):
+        seen_requests.append(request)
+        return feed_host(request)
+
+    async def resolver(host, port):
+        resolved_hosts.append(host)
+        if host != "xn--strae-oqa.example":
+            raise OSError(f"unexpected host {host}")
+        return [PUBLIC]
+
+    transport = PublicOnlyTransport(httpx.MockTransport(handler), resolver)
+    upstream = httpx.AsyncClient(transport=transport, follow_redirects=True)
+    app.state.client = upstream
+    client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://container")
+    async with upstream, client:
+        response = await client.get("/feed", params={"url": url})
+
+    assert response.status_code == 200
+    assert resolved_hosts == ["xn--strae-oqa.example"]
+    (request,) = seen_requests
+    assert request.url.host == PUBLIC
+    assert request.headers["host"] == "xn--strae-oqa.example"
+    assert request.extensions["sni_hostname"] == "xn--strae-oqa.example"
+
+
 @pytest.mark.parametrize("address", BLOCKED.values(), ids=BLOCKED.keys())
 async def test_feed_to_a_host_resolving_to_a_blocked_address_is_400(address):
     handler_calls = []
