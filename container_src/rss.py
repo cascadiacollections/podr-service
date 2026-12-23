@@ -383,10 +383,13 @@ def _rss_channel(channel, base: str) -> dict:
 
 
 def _rss_item(item, base: str) -> dict:
-    enclosure = item.find("enclosure")
-    media = item.find(f"{MEDIA}content")
-    source = enclosure if enclosure is not None else media
+    source = item.find("enclosure")
     audio = _url_attr(source, "url", base)
+    if not audio:
+        media = item.find(f"{MEDIA}content")
+        media_url = _url_attr(media, "url", base)
+        if source is None or media_url:
+            source, audio = media, media_url
     published, _ = _date(_text(item, "pubDate"))
     link = _url_text(item, "link", base)
     return {
