@@ -411,10 +411,12 @@ def _rss_item(item, base: str) -> dict:
 
 
 def _atom_link(element, rel: str, base: str) -> dict:
-    """The first link with ``rel``, its ``href`` resolved against the in-scope base."""
+    """The first nonempty link with ``rel``, resolved against the in-scope base."""
     for link in element.findall(f"{ATOM}link"):
         if link.get("rel", "alternate") == rel:
-            return {**link.attrib, "href": _url_attr(link, "href", base)}
+            href = _url_attr(link, "href", base)
+            if href:
+                return {**link.attrib, "href": href}
     return {}
 
 
