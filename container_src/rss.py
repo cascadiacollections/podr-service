@@ -252,13 +252,13 @@ def _text(element, path: str) -> str:
     return (found.text or "").strip() if found is not None else ""
 
 
-def _atom_text(element, path: str) -> str:
-    """An Atom text construct. type="xhtml" wraps its text in a <div>, which
-    _text() doesn't read, so those titles and summaries came back empty."""
-    found = element.find(path)
-    if found is None or found.get("type") != "xhtml":
-        return _text(element, path)
-    return _SPACE.sub(" ", "".join(found.itertext())).strip()
+def _atom_text(element) -> str:
+    """Read an Atom text construct, including text wrapped in an XHTML div."""
+    if element is None:
+        return ""
+    if element.get("type") == "xhtml":
+        return _SPACE.sub(" ", "".join(element.itertext())).strip()
+    return (element.text or "").strip()
 
 
 def _base(element, inherited: str) -> str:
@@ -300,6 +300,17 @@ def _plain(value: str) -> str:
     """Strip markup and collapse whitespace, capped for the payload's sake."""
     text = _SPACE.sub(" ", html.unescape(_TAGS.sub(" ", value))).strip()
     return text[:DESCRIPTION_LIMIT]
+
+
+def _atom_description(*elements) -> str:
+    for element in elements:
+        if text := _atom_text(element):
+            # XML has already decoded the entities in plain text and XHTML.
+            # Do not interpret their literal text as escaped HTML.
+            if element.get("type", "text") in ("text", "text/plain", "xhtml"):
+                return _SPACE.sub(" ", text).strip()[:DESCRIPTION_LIMIT]
+            return _plain(text)
+    return ""
 
 
 def _month_abbreviation(match: re.Match) -> str:
@@ -425,10 +436,10 @@ def _atom_link(element, rel: str, base: str) -> dict:
 
 def _atom_feed(root, base: str) -> dict:
     return {
-        "title": _atom_text(root, f"{ATOM}title"),
+        "title": _atom_text(root.find(f"{ATOM}title")),
         "link": _atom_link(root, "alternate", base).get("href", ""),
         "author": _text(root, f"{ATOM}author/{ATOM}name"),
-        "description": _plain(_atom_text(root, f"{ATOM}subtitle")),
+        "description": _atom_description(root.find(f"{ATOM}subtitle")),
         "image": _url_text(root, f"{ATOM}logo", base) or _url_text(root, f"{ATOM}icon", base),
     }
 
@@ -439,7 +450,7 @@ def _atom_entry(entry, base: str, feed_author: str) -> dict:
     link = _atom_link(entry, "alternate", base).get("href", "")
     audio = enclosure.get("href", "")
     return {
-        "title": _atom_text(entry, f"{ATOM}title"),
+        "title": _atom_text(entry.find(f"{ATOM}title")),
         "pubDate": published,
         "link": link,
         "guid": _text(entry, f"{ATOM}id") or audio or link,
@@ -448,8 +459,8 @@ def _atom_entry(entry, base: str, feed_author: str) -> dict:
         or _text(entry, f"{ATOM}source/{ATOM}author/{ATOM}name")
         or feed_author,
         "thumbnail": "",
-        "description": _plain(
-            _atom_text(entry, f"{ATOM}summary") or _atom_text(entry, f"{ATOM}content")
+        "description": _atom_description(
+            entry.find(f"{ATOM}summary"), entry.find(f"{ATOM}content")
         ),
         "enclosure": {
             "link": audio,

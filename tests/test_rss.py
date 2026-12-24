@@ -641,6 +641,27 @@ def test_repeated_guids_get_suffixes_that_survive_new_episodes():
     assert after == ["new", *before]
 
 
+def test_atom_descriptions_respect_their_text_type():
+    xml = b"""<feed xmlns="http://www.w3.org/2005/Atom">
+      <subtitle>Read  &lt;bonus&gt;  &amp;copy;</subtitle>
+      <entry><id>text</id><summary type="text">Read &lt;bonus&gt; &amp;copy;</summary>
+        <content>Not selected</content></entry>
+      <entry><id>content</id><summary>  </summary>
+        <content type="text/plain">Read &lt;bonus&gt; &amp;copy;</content></entry>
+      <entry><id>html</id>
+        <summary type="html">Read &lt;b&gt;this&lt;/b&gt; &amp;copy;</summary></entry>
+    </feed>"""
+
+    data = parse_feed(xml, 10)
+
+    assert data["feed"]["description"] == "Read <bonus> &copy;"
+    assert {i["guid"]: i["description"] for i in data["items"]} == {
+        "text": "Read <bonus> &copy;",
+        "content": "Read <bonus> &copy;",
+        "html": "Read this ©",
+    }
+
+
 def test_atom_xhtml_text_constructs_are_read():
     # type="xhtml" puts the text inside a <div>; titles came back empty, and
     # the client showed every episode as "Untitled episode".
@@ -650,13 +671,13 @@ def test_atom_xhtml_text_constructs_are_read():
         f'<title type="xhtml">{div}My <b>Show</b></div></title>'
         f'<subtitle type="xhtml">{div}<p>About</p>\n<p>it</p></div></subtitle>'
         f'<entry><id>1</id><title type="xhtml">{div}Episode <i>one</i></div></title>'
-        f'<content type="xhtml">{div}<p>Notes</p></div></content></entry>'
+        f'<content type="xhtml">{div}<p>Notes &lt;bonus&gt;</p></div></content></entry>'
         "<entry><id>2</id><title>Plain</title><summary>Text</summary></entry></feed>"
     ).encode()
     data = parse_feed(xml, 10)
     assert data["feed"]["title"] == "My Show"
     assert data["feed"]["description"] == "About it"
     assert [(i["title"], i["description"]) for i in data["items"]] == [
-        ("Episode one", "Notes"),
+        ("Episode one", "Notes <bonus>"),
         ("Plain", "Text"),
     ]
