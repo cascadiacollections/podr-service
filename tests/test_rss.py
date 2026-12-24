@@ -67,11 +67,16 @@ def test_rss_with_itunes_tags():
 
 
 @pytest.mark.parametrize("url_attribute", ["", ' url="   "'])
-def test_rss_falls_back_to_media_content_for_an_enclosure_without_a_url(url_attribute):
+@pytest.mark.parametrize(
+    "earlier_media", ["", '<media:content type="audio/ogg"/>', '<media:content url="   "/>']
+)
+def test_rss_falls_back_to_media_content_for_an_enclosure_without_a_url(
+    url_attribute, earlier_media
+):
     xml = rss(
         '<item xmlns:media="http://search.yahoo.com/mrss/">'
         f'<enclosure{url_attribute} type="audio/ogg" length="99"/>'
-        '<media:content xml:base="audio/" url="ep.mp3" type="audio/mpeg"/>'
+        f'{earlier_media}<media:content xml:base="audio/" url="ep.mp3" type="audio/mpeg"/>'
         "</item>"
     )
 
