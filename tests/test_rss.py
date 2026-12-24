@@ -111,6 +111,28 @@ def test_atom_feed():
     assert data["items"][1]["author"] == ""
 
 
+def test_atom_recognizes_iana_relation_iris():
+    xml = b"""<feed xmlns="http://www.w3.org/2005/Atom" xml:base="https://example.test/">
+      <title>Show</title>
+      <link rel="http://www.iana.org/assignments/relation/alternate" href="show"/>
+      <entry><title>Episode</title><id>urn:episode</id>
+        <link rel="https://example.test/relations/enclosure" href="other.mp3"/>
+        <link rel="http://www.iana.org/assignments/relation/enclosure"
+          href="episode.mp3" type="audio/mpeg" length="42"/>
+      </entry>
+    </feed>"""
+
+    data = parse_feed(xml, 10)
+
+    assert data["feed"]["link"] == "https://example.test/show"
+    assert data["items"][0]["enclosure"] == {
+        "link": "https://example.test/episode.mp3",
+        "type": "audio/mpeg",
+        "length": "42",
+        "duration": "",
+    }
+
+
 def test_atom_skips_links_without_an_href():
     xml = b"""<feed xmlns="http://www.w3.org/2005/Atom" xml:base="https://example.test/">
       <title>Atom Show</title><link/><link href="show"/>
