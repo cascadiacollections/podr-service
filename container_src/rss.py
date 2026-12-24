@@ -397,10 +397,12 @@ def _rss_item(item, base: str) -> dict:
     source = item.find("enclosure")
     audio = _url_attr(source, "url", base)
     if not audio:
-        media = item.find(f"{MEDIA}content")
-        media_url = _url_attr(media, "url", base)
-        if source is None or media_url:
-            source, audio = media, media_url
+        for media in item.iterfind(f"{MEDIA}content"):
+            if source is None:
+                source = media
+            if media_url := _url_attr(media, "url", base):
+                source, audio = media, media_url
+                break
     published, _ = _date(_text(item, "pubDate"))
     link = _url_text(item, "link", base)
     return {
