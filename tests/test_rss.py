@@ -133,6 +133,27 @@ def test_atom_feed():
     assert data["items"][1]["author"] == ""
 
 
+def test_atom_uses_updated_when_published_cannot_be_parsed():
+    xml = b"""<feed xmlns="http://www.w3.org/2005/Atom">
+      <entry><id>urn:recovered</id><published>not a date</published>
+        <updated>2026-02-01T08:30:00+01:00</updated></entry>
+      <entry><id>urn:published</id><published>2026-01-01T00:00:00Z</published>
+        <updated>2026-03-01T00:00:00Z</updated></entry>
+      <entry><id>urn:undated</id><published>unknown</published>
+        <updated>also unknown</updated></entry>
+    </feed>"""
+
+    newest = parse_feed(xml, 1)["items"]
+    assert [(episode["guid"], episode["pubDate"]) for episode in newest] == [
+        ("urn:recovered", "2026-02-01T07:30:00Z"),
+    ]
+    assert [(episode["guid"], episode["pubDate"]) for episode in parse_feed(xml, 3)["items"]] == [
+        ("urn:recovered", "2026-02-01T07:30:00Z"),
+        ("urn:published", "2026-01-01T00:00:00Z"),
+        ("urn:undated", "unknown"),
+    ]
+
+
 def test_atom_recognizes_iana_relation_iris():
     xml = b"""<feed xmlns="http://www.w3.org/2005/Atom" xml:base="https://example.test/">
       <title>Show</title>

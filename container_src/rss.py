@@ -450,7 +450,7 @@ def _atom_feed(root, base: str) -> dict:
 
 def _atom_entry(entry, base: str, feed_author: str) -> dict:
     enclosure = _atom_link(entry, "enclosure", base)
-    published, _ = _date(_atom_date_text(entry))
+    published, _ = _atom_date(entry)
     link = _atom_link(entry, "alternate", base).get("href", "")
     audio = enclosure.get("href", "")
     return {
@@ -479,12 +479,17 @@ def _rss_published(item) -> datetime | None:
     return _date(_text(item, "pubDate"))[1]
 
 
-def _atom_date_text(entry) -> str:
-    return _text(entry, f"{ATOM}published") or _text(entry, f"{ATOM}updated")
+def _atom_date(entry) -> tuple[str, datetime | None]:
+    published = _date(_text(entry, f"{ATOM}published"))
+    if published[1] is not None:
+        return published
+    updated = _date(_text(entry, f"{ATOM}updated"))
+    # If neither parses, keep the original display value when present.
+    return updated if updated[1] is not None or not published[0] else published
 
 
 def _atom_published(entry) -> datetime | None:
-    return _date(_atom_date_text(entry))[1]
+    return _atom_date(entry)[1]
 
 
 def _newest(elements, count: int, published) -> list:
