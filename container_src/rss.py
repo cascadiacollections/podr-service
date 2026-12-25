@@ -25,6 +25,7 @@ import re
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from itertools import chain
 from urllib.parse import urljoin
 from xml.parsers import expat
 
@@ -394,15 +395,14 @@ def _rss_channel(channel, base: str) -> dict:
 
 
 def _rss_item(item, base: str) -> dict:
-    source = item.find("enclosure")
-    audio = _url_attr(source, "url", base)
-    if not audio:
-        for media in item.iterfind(f"{MEDIA}content"):
-            if source is None:
-                source = media
-            if media_url := _url_attr(media, "url", base):
-                source, audio = media, media_url
-                break
+    source, audio = None, ""
+    # Prefer the first RSS enclosure with a URL over any Media RSS fallback.
+    for candidate in chain(item.iterfind("enclosure"), item.iterfind(f"{MEDIA}content")):
+        if source is None:
+            source = candidate
+        if url := _url_attr(candidate, "url", base):
+            source, audio = candidate, url
+            break
     published, _ = _date(_text(item, "pubDate"))
     link = _url_text(item, "link", base)
     return {

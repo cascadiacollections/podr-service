@@ -91,6 +91,28 @@ def test_rss_falls_back_to_media_content_for_an_enclosure_without_a_url(
     }
 
 
+@pytest.mark.parametrize("url_attribute", ["", ' url="   "'])
+def test_rss_skips_unusable_enclosures_before_falling_back_to_media_content(url_attribute):
+    xml = rss(
+        '<item xmlns:media="http://search.yahoo.com/mrss/">'
+        f'<enclosure{url_attribute} type="audio/ogg" length="99"/>'
+        '<media:content url="fallback.mp3"/>'
+        '<enclosure xml:base="audio/" url="episode.mp3" type="audio/mpeg" length="42"/>'
+        '<enclosure url="other.mp3"/>'
+        "</item>"
+    )
+
+    episode = parse_feed(xml, 10, "https://feeds.example/show/rss")["items"][0]
+
+    assert episode["guid"] == "https://feeds.example/show/audio/episode.mp3"
+    assert episode["enclosure"] == {
+        "link": "https://feeds.example/show/audio/episode.mp3",
+        "type": "audio/mpeg",
+        "length": "42",
+        "duration": "",
+    }
+
+
 def test_atom_feed():
     xml = b"""<feed xmlns="http://www.w3.org/2005/Atom">
       <title>Atom Show</title><link href="https://show"/>
