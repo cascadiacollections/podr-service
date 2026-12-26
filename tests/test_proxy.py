@@ -178,6 +178,31 @@ def test_upstream_max_age_ignores_runaway_and_non_ascii_digits():
     assert upstream_max_age("max-age=٣٠٠") is None
 
 
+@pytest.mark.parametrize(
+    "cache_control",
+    [
+        "no-cache, max-age=86400",
+        "no-store, max-age=86400",
+        "private, max-age=86400",
+        "private, s-maxage=3600, max-age=86400",
+        "public, NO-CACHE, s-maxage=7200",
+        "max-age=3600foo",
+        'max-age="3600',
+    ],
+)
+def test_upstream_max_age_respects_shared_cache_restrictions_and_malformed_values(cache_control):
+    from container_src.main import upstream_max_age
+
+    assert upstream_max_age(cache_control) is None
+
+
+def test_upstream_max_age_allows_field_specific_no_cache_and_private():
+    from container_src.main import upstream_max_age
+
+    assert upstream_max_age('no-cache="Set-Cookie, ETag", max-age=3600') == 3600
+    assert upstream_max_age('private="Set-Cookie", s-maxage=1200, max-age=3600') == 1200
+
+
 def test_upstream_validators_keep_their_bytes():
     from container_src.main import upstream_headers
 

@@ -48,9 +48,14 @@ FEED_DEADLINE = 40
 # indefinitely.
 PROXY_DEADLINE = 35
 BLOCKED_MESSAGE = "URL is not allowed"
+# HTTP Cache-Control directive: token [= (quoted-string | token)].
 # [0-9]{1,10}: \d also matches other scripts' digits, and int() refuses more
 # than 4300 of them.
-_MAX_AGE = re.compile(r"(?:^|,)\s*(s-maxage|max-age)\s*=\s*\"?([0-9]{1,10})(?![0-9])", re.I)
+_CACHE_DIRECTIVE = re.compile(
+    r'(?:^|,)\s*([a-z0-9-]+)(?:\s*=\s*(?:"([^"]*)"|([^",\s]*)))?\s*(?=,|$)',
+    re.I,
+)
+_DELTA_SECONDS = re.compile(r"[0-9]{1,10}")
 _CHARSET = re.compile(r";\s*charset\s*=\s*\"?([^\s;\"]+)", re.I)
 
 
@@ -196,8 +201,22 @@ def content_charset(content_type: str) -> str | None:
 
 
 def upstream_max_age(cache_control: str) -> int | None:
-    """The feed host's freshness lifetime: s-maxage (we are a shared cache), else max-age."""
-    found = dict((name.lower(), int(value)) for name, value in _MAX_AGE.findall(cache_control))
+    """The feed host's freshness lifetime: s-maxage (we are a shared cache), else max-age.
+
+    Unqualified ``no-cache``, ``no-store`` and ``private`` mean a shared cache
+    must not extend its freshness lifetime from ``max-age`` or ``s-maxage``.
+    """
+    found: dict[str, int] = {}
+    for match in _CACHE_DIRECTIVE.finditer(cache_control):
+        name = match[1].lower()
+        quoted, unquoted = match[2], match[3]
+        has_value = quoted is not None or unquoted is not None
+        if name == "no-store" or (name in {"no-cache", "private"} and not has_value):
+            return None
+        if name in {"s-maxage", "max-age"} and has_value:
+            value = quoted if quoted is not None else unquoted
+            if _DELTA_SECONDS.fullmatch(value):
+                found[name] = int(value)
     return found.get("s-maxage", found.get("max-age"))
 
 
