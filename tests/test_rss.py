@@ -139,6 +139,68 @@ def test_rss_uses_grouped_audio_only_as_a_fallback(preferred, expected_url, expe
     assert episode["enclosure"]["type"] == expected_type
 
 
+@pytest.mark.parametrize(
+    "image_attrs",
+    [
+        'url="cover.jpg" type="image/jpeg"',
+        'url="cover.jpg" medium="image"',
+        'url="cover.png" medium="IMAGE" type="IMAGE/PNG"',
+    ],
+)
+def test_rss_skips_direct_media_content_images_when_choosing_enclosure(image_attrs):
+    xml = rss(
+        '<item xmlns:media="http://search.yahoo.com/mrss/">'
+        f"<media:content {image_attrs}/>"
+        '<media:content url="episode.mp3" type="audio/mpeg" length="42"/>'
+        "</item>"
+    )
+
+    episode = parse_feed(xml, 10, "https://feeds.example/show/rss")["items"][0]
+
+    assert episode["guid"] == "https://feeds.example/show/episode.mp3"
+    assert episode["enclosure"] == {
+        "link": "https://feeds.example/show/episode.mp3",
+        "type": "audio/mpeg",
+        "length": "42",
+        "duration": "",
+    }
+
+
+def test_rss_falls_through_direct_media_image_to_grouped_audio():
+    xml = rss(
+        '<item xmlns:media="http://search.yahoo.com/mrss/">'
+        '<media:content url="cover.jpg" type="image/jpeg" medium="image"/>'
+        "<media:group>"
+        '<media:content url="episode.mp3" medium="AUDIO" length="99"/>'
+        "</media:group>"
+        "</item>"
+    )
+
+    episode = parse_feed(xml, 10, "https://feeds.example/show/rss")["items"][0]
+
+    assert episode["guid"] == "https://feeds.example/show/episode.mp3"
+    assert episode["enclosure"] == {
+        "link": "https://feeds.example/show/episode.mp3",
+        "type": "",
+        "length": "99",
+        "duration": "",
+    }
+
+
+def test_rss_does_not_treat_image_only_media_content_as_enclosure():
+    xml = rss(
+        '<item xmlns:media="http://search.yahoo.com/mrss/">'
+        "<title>Announcement</title>"
+        '<media:content url="cover.jpg" type="image/jpeg" medium="image"/>'
+        "</item>"
+    )
+
+    episode = parse_feed(xml, 10, "https://feeds.example/show/rss")["items"][0]
+
+    assert episode["enclosure"] == {"link": "", "type": "", "length": "", "duration": ""}
+    assert episode["guid"] == ""
+
+
 def test_atom_feed():
     xml = b"""<feed xmlns="http://www.w3.org/2005/Atom">
       <title>Atom Show</title><link href="https://show"/>
