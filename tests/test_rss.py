@@ -837,6 +837,23 @@ def test_atom_descriptions_respect_their_text_type():
     }
 
 
+def test_atom_titles_respect_their_text_type():
+    xml = b"""<feed xmlns="http://www.w3.org/2005/Atom">
+      <title type="html">The &lt;i&gt;Daily&lt;/i&gt; &amp;amp; Friends</title>
+      <entry><id>html</id>
+        <title type="html">Episode &lt;b&gt;one&lt;/b&gt; &amp;copy;</title></entry>
+      <entry><id>text</id><title>Episode &lt;two&gt; &amp;copy;</title></entry>
+    </feed>"""
+
+    data = parse_feed(xml, 10)
+
+    assert data["feed"]["title"] == "The Daily & Friends"
+    assert {i["guid"]: i["title"] for i in data["items"]} == {
+        "html": "Episode one ©",
+        "text": "Episode <two> &copy;",
+    }
+
+
 def test_atom_xhtml_text_constructs_are_read():
     # type="xhtml" puts the text inside a <div>; titles came back empty, and
     # the client showed every episode as "Untitled episode".
