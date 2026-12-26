@@ -394,13 +394,27 @@ def _rss_channel(channel, base: str) -> dict:
     }
 
 
+def _rss_enclosures(item, base: str):
+    # Preserve priority: RSS enclosures, then direct Media RSS content.
+    for candidate in chain(item.iterfind("enclosure"), item.iterfind(f"{MEDIA}content")):
+        yield candidate, _url_attr(candidate, "url", base)
+    for group in item.iterfind(f"{MEDIA}group"):
+        group_base = _base(group, base)
+        for candidate in group.iterfind(f"{MEDIA}content"):
+            # Groups can also contain artwork; only consider identified audio.
+            is_audio = candidate.get("medium") == "audio" or candidate.get(
+                "type", ""
+            ).lower().startswith("audio/")
+            if is_audio and (url := _url_attr(candidate, "url", group_base)):
+                yield candidate, url
+
+
 def _rss_item(item, base: str) -> dict:
     source, audio = None, ""
-    # Prefer the first RSS enclosure with a URL over any Media RSS fallback.
-    for candidate in chain(item.iterfind("enclosure"), item.iterfind(f"{MEDIA}content")):
+    for candidate, url in _rss_enclosures(item, base):
         if source is None:
             source = candidate
-        if url := _url_attr(candidate, "url", base):
+        if url:
             source, audio = candidate, url
             break
     published, _ = _date(_text(item, "pubDate"))

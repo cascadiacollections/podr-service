@@ -113,6 +113,32 @@ def test_rss_skips_unusable_enclosures_before_falling_back_to_media_content(url_
     }
 
 
+@pytest.mark.parametrize(
+    ("preferred", "expected_url", "expected_type"),
+    [
+        ("", "groups/audio/episode.mp3", "audio/mpeg"),
+        ('<media:content url="direct.ogg" type="audio/ogg"/>', "direct.ogg", "audio/ogg"),
+        ('<enclosure url="rss.mp3" type="audio/mpeg"/>', "rss.mp3", "audio/mpeg"),
+    ],
+)
+def test_rss_uses_grouped_audio_only_as_a_fallback(preferred, expected_url, expected_type):
+    xml = rss(
+        '<item xmlns:media="http://search.yahoo.com/mrss/">'
+        '<media:group xml:base="groups/">'
+        '<media:content url="cover.jpg" type="image/jpeg"/>'
+        '<media:content medium="audio" url="   "/>'
+        '<media:content xml:base="audio/" url="episode.mp3" type="audio/mpeg"/>'
+        "</media:group>"
+        f"{preferred}</item>"
+    )
+
+    episode = parse_feed(xml, 10, "https://feeds.example/show/rss")["items"][0]
+
+    assert episode["guid"] == f"https://feeds.example/show/{expected_url}"
+    assert episode["enclosure"]["link"] == episode["guid"]
+    assert episode["enclosure"]["type"] == expected_type
+
+
 def test_atom_feed():
     xml = b"""<feed xmlns="http://www.w3.org/2005/Atom">
       <title>Atom Show</title><link href="https://show"/>
