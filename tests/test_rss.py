@@ -861,15 +861,16 @@ def test_atom_xhtml_text_constructs_are_read():
     xml = (
         '<feed xmlns="http://www.w3.org/2005/Atom">'
         f'<title type="xhtml">{div}My <b>Show</b></div></title>'
-        f'<subtitle type="xhtml">{div}<p>About</p>\n<p>it</p></div></subtitle>'
+        f'<subtitle type="xhtml">{div}Intro<p>About</p><p>it</p>Outro</div></subtitle>'
         f'<entry><id>1</id><title type="xhtml">{div}Episode <i>one</i></div></title>'
-        f'<content type="xhtml">{div}<p>Notes &lt;bonus&gt;</p></div></content></entry>'
+        f'<content type="xhtml">{div}<p>Show<b>notes</b><br/>Read &lt;bonus&gt;</p>'
+        "</div></content></entry>"
         "<entry><id>2</id><title>Plain</title><summary>Text</summary></entry></feed>"
     ).encode()
     data = parse_feed(xml, 10)
     assert data["feed"]["title"] == "My Show"
-    assert data["feed"]["description"] == "About it"
+    assert data["feed"]["description"] == "Intro About it Outro"
     assert [(i["title"], i["description"]) for i in data["items"]] == [
-        ("Episode one", "Notes <bonus>"),
+        ("Episode one", "Shownotes Read <bonus>"),
         ("Plain", "Text"),
     ]
