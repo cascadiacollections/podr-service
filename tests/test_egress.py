@@ -2,6 +2,7 @@
 
 import asyncio
 import ipaddress
+import ssl
 
 import httpx
 import pytest
@@ -252,10 +253,10 @@ async def test_https_hosts_sharing_an_ip_do_not_reuse_each_others_tls_session():
             self.host = host
             self.sni: str | None = None
 
-        async def read(self, max_bytes: int, **kwargs) -> bytes:
+        async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:  # noqa: ASYNC109
             return b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
 
-        async def write(self, buffer: bytes, **kwargs) -> None:
+        async def write(self, buffer: bytes, timeout: float | None = None) -> None:  # noqa: ASYNC109
             if not buffer:
                 return
             for line in buffer.decode("latin-1").splitlines():
@@ -267,26 +268,33 @@ async def test_https_hosts_sharing_an_ip_do_not_reuse_each_others_tls_session():
 
         async def start_tls(
             self,
-            ssl_context,
+            ssl_context: ssl.SSLContext,
             server_hostname: str | None = None,
-            **kwargs,
+            timeout: float | None = None,  # noqa: ASYNC109
         ) -> httpcore.AsyncNetworkStream:
             self.sni = server_hostname
             tls_handshakes.append((self.host, server_hostname))
             return self
 
-        def get_extra_info(self, info: str):
+        def get_extra_info(self, info: str) -> object:
             return None
 
     class RecordingBackend(httpcore.AsyncNetworkBackend):
-        async def connect_tcp(self, host: str, port: int, **kwargs) -> httpcore.AsyncNetworkStream:
+        async def connect_tcp(
+            self,
+            host: str,
+            port: int,
+            timeout: float | None = None,  # noqa: ASYNC109
+            local_address: str | None = None,
+            socket_options: object = None,
+        ) -> httpcore.AsyncNetworkStream:
             return RecordingStream(host)
 
     async def resolver(host: str, port: int) -> list[str]:
         return [PUBLIC]
 
     inner = httpx.AsyncHTTPTransport()
-    inner._pool._network_backend = RecordingBackend()
+    inner._pool = httpcore.AsyncConnectionPool(network_backend=RecordingBackend())
     transport = PublicOnlyTransport(inner, resolver)
 
     async with httpx.AsyncClient(transport=transport) as client:
