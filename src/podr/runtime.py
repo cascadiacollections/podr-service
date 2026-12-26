@@ -101,16 +101,32 @@ class Runtime:
 
         async def call(upstream):
             app.state.client = upstream
+            # Encode conditional validators as raw Latin-1 bytes and read
+            # X-Upstream-* back the same way so non-ASCII ETags round-trip
+            # through httpx without ASCII encoding errors or UTF-8 recoding.
+            request_headers = (
+                {
+                    name: value.encode("latin-1") if isinstance(value, str) else value
+                    for name, value in headers.items()
+                }
+                if headers
+                else None
+            )
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url="http://container"
             ) as container:
-                response = await container.get(path, params=params, headers=headers)
+                response = await container.get(path, params=params, headers=request_headers)
+            raw = {name.lower(): value for name, value in response.headers.raw}
             return FetchResult(
                 response.text,
                 response.status_code,
                 response.reason_phrase,
                 response.headers.get("content-type", "application/json"),
-                {name: value for name in UPSTREAM_META if (value := response.headers.get(name))},
+                {
+                    name: value.decode("latin-1")
+                    for name in UPSTREAM_META
+                    if (value := raw.get(name.encode()))
+                },
             )
 
         if self.client is not None:
