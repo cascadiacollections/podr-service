@@ -64,6 +64,13 @@ _MONTHS = {
 }
 _MONTH_WORD = re.compile(r"\b[A-Za-z]{3,}\b\.?")
 _TWELVE_HOUR = re.compile(r"\b(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp])\.?[Mm]\b\.?")
+_TZ_OFFSET = re.compile(
+    r"(?<=\s)(?:"
+    r"(?:GMT|UTC)\s*([+-])(?:([0-9]{2})([0-9]{2})|([0-9]{1,2})(?::([0-9]{2}))?)"
+    r"|([+-])([0-9]{2}):([0-9]{2})"
+    r")(?=$|\s|\()",
+    re.I,
+)
 _DATE_ONLY = re.compile(r"^(?:[A-Za-z]+\.?,?\s+)?(\d{1,2}\s+[A-Za-z]{3}\s+\d{2,4})$")
 _EXPAT_ENCODINGS = {"UTF-8", "UTF-16", "UTF-16BE", "UTF-16LE", "ISO-8859-1", "US-ASCII"}
 # Python codecs that no document is written in. punycode decodes in quadratic
@@ -336,18 +343,30 @@ def _twenty_four_hour(match: re.Match) -> str:
     return f"{hour:02d}:{match[2]}:{match[3] or '00'}"
 
 
+def _tz_offset(match: re.Match) -> str:
+    sign = match[1] or match[6]
+    hours = int(match[2] or match[4] or match[7])
+    minutes = int(match[3] or match[5] or match[8] or 0)
+    if hours > 23 or minutes > 59:
+        return match[0]
+    return f"{sign}{hours:02d}{minutes:02d}"
+
+
 def _rfc822(value: str) -> str:
     """Rewrite the RFC 822 variants feeds use that email.utils rejects or misreads.
 
     "Sept" and other long month names that aren't the full name fail outright.
     A 12-hour time such as "10:00:00 PM EST" parsed as 10:00 UTC: the parser
-    took "PM" for the zone and dropped "EST". A date with no time ("Thu, 05 Dec
-    2024") fails, and every unparsed date sorts after the dated items, so such an
-    episode fell to the bottom of the list or past ``count``. It is read as noon
-    UTC, the same calendar day in nearly every zone the client shows it in.
+    took "PM" for the zone and dropped "EST". Colon-separated or GMT/UTC-prefixed
+    offsets ("-05:00", "GMT+02:00") were silently ignored and treated as UTC. A
+    date with no time ("Thu, 05 Dec 2024") fails, and every unparsed date sorts
+    after the dated items, so such an episode fell to the bottom of the list or
+    past ``count``. It is read as noon UTC, the same calendar day in nearly every
+    zone the client shows it in.
     """
     value = _MONTH_WORD.sub(_month_abbreviation, value)
     value = _TWELVE_HOUR.sub(_twenty_four_hour, value)
+    value = _TZ_OFFSET.sub(_tz_offset, value)
     if date_only := _DATE_ONLY.match(value):
         # email.utils only skips nonstandard weekdays when followed by a comma.
         value = date_only[1] + " 12:00:00 +0000"

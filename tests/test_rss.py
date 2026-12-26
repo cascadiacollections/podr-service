@@ -706,6 +706,23 @@ def test_a_date_without_a_time_sorts_with_the_dated_items():
     assert [i["guid"] for i in parse_feed(xml, 2)["items"]] == ["ep3", "ep2"]
 
 
+@pytest.mark.parametrize(
+    ("date", "expected"),
+    [
+        ("Thu, 05 Dec 2024 10:00:00 -05:00", "2024-12-05T15:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 +05:30", "2024-12-05T04:30:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 GMT-0500", "2024-12-05T15:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 GMT+02:00", "2024-12-05T08:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 UTC-05:00", "2024-12-05T15:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 UTC+2", "2024-12-05T08:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 PM -05:00", "2024-12-06T03:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 -05:00 (EST)", "2024-12-05T15:00:00Z"),
+    ],
+)
+def test_rfc822_colon_and_prefixed_timezone_offsets_convert_to_utc(date, expected):
+    assert parse_feed(rss(item("a", date=date)), 10)["items"][0]["pubDate"] == expected
+
+
 # --- Size of the parsed tree -----------------------------------------------------
 # 24 MB of the shapes below, inside the 25 MB download cap, took 0.6 to 2.4 GB
 # of memory and up to 9 s of CPU before the parser counted nodes.
