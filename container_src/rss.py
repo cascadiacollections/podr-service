@@ -50,6 +50,12 @@ ITUNES = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
 CONTENT = "{http://purl.org/rss/1.0/modules/content/}"
 MEDIA = "{http://search.yahoo.com/mrss/}"
 XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
+_XHTML_BREAKS = {
+    f"{{http://www.w3.org/1999/xhtml}}{tag}"
+    for tag in (
+        "blockquote br dd div dl dt h1 h2 h3 h4 h5 h6 hr li ol p pre table td th tr ul"
+    ).split()
+}
 
 # [^<>], not [^>]: an unclosed "<" must not rescan to the end from every later
 # "<", which made a long run of them quadratic.
@@ -252,12 +258,33 @@ def _text(element, path: str) -> str:
     return (found.text or "").strip() if found is not None else ""
 
 
+def _xhtml_text(element: ET.Element) -> str:
+    # Keep inline text adjacent, but insert word boundaries around blocks and breaks.
+    # Walk iteratively so deeply nested markup doesn't hit Python's recursion limit.
+    parts: list[str] = []
+    stack = [(element, False)]
+    while stack:
+        node, closing = stack.pop()
+        if node.tag in _XHTML_BREAKS:
+            parts.append(" ")
+        if closing:
+            if node.tail:
+                parts.append(node.tail)
+        else:
+            if node.text:
+                parts.append(node.text)
+            if node is not element:
+                stack.append((node, True))
+            stack.extend((child, False) for child in reversed(node))
+    return _SPACE.sub(" ", "".join(parts)).strip()
+
+
 def _atom_text(element) -> str:
     """Read an Atom text construct, including text wrapped in an XHTML div."""
     if element is None:
         return ""
     if element.get("type") == "xhtml":
-        return _SPACE.sub(" ", "".join(element.itertext())).strip()
+        return _xhtml_text(element)
     return (element.text or "").strip()
 
 
