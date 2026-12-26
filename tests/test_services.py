@@ -298,6 +298,27 @@ async def test_real_sql_migrations_tracking_and_geo_fallback(harness):
     connection.close()
 
 
+async def test_suggestions_escape_sql_like_wildcards(harness):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    for migration in sorted(Path("migrations").glob("*.sql")):
+        connection.executescript(migration.read_text())
+    harness.env.DB = Database(connection)
+    harness.env.FLAGS.get.return_value = "true"
+    analytics = harness.service.analytics
+    for term in ("python podcasts", "100% science", "1000 ways", "c_sharp", "c-sharp", "a\\b"):
+        await analytics.track_query(term, "us")
+
+    assert await analytics.suggestions("%%", 10) == []
+    assert await analytics.suggestions("__", 10) == []
+    assert await analytics.suggestions("100%", 10) == ["100% science"]
+    assert await analytics.suggestions("c_", 10) == ["c_sharp"]
+    assert await analytics.suggestions("a\\", 10) == ["a\\b"]
+    response = await harness.client.get("/suggest", params={"q": "%%", "limit": "10"})
+    assert response.json()["suggestions"] == []
+    connection.close()
+
+
 async def test_binding_failures_are_best_effort():
     db = SimpleNamespace(prepare=lambda _: (_ for _ in ()).throw(RuntimeError("offline")))
     analytics = Analytics(Runtime(SimpleNamespace(DB=db)))
