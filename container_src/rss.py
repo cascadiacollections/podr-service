@@ -296,10 +296,20 @@ def _url_attr(element, attribute: str, base: str) -> str:
     return _resolve(element.get(attribute, "").strip(), base, element)
 
 
+def _html_text(value: str) -> str:
+    """Strip markup, decode HTML entities, and collapse whitespace."""
+    return _SPACE.sub(" ", html.unescape(_TAGS.sub(" ", value))).strip()
+
+
 def _plain(value: str) -> str:
-    """Strip markup and collapse whitespace, capped for the payload's sake."""
-    text = _SPACE.sub(" ", html.unescape(_TAGS.sub(" ", value))).strip()
-    return text[:DESCRIPTION_LIMIT]
+    return _html_text(value)[:DESCRIPTION_LIMIT]
+
+
+def _atom_title(element) -> str:
+    text = _atom_text(element)
+    if element is not None and element.get("type") == "html":
+        return _html_text(text)
+    return text
 
 
 def _atom_description(*elements) -> str:
@@ -466,7 +476,7 @@ def _atom_link(element, rel: str, base: str) -> dict:
 
 def _atom_feed(root, base: str) -> dict:
     return {
-        "title": _atom_text(root.find(f"{ATOM}title")),
+        "title": _atom_title(root.find(f"{ATOM}title")),
         "link": _atom_link(root, "alternate", base).get("href", ""),
         "author": _text(root, f"{ATOM}author/{ATOM}name"),
         "description": _atom_description(root.find(f"{ATOM}subtitle")),
@@ -480,7 +490,7 @@ def _atom_entry(entry, base: str, feed_author: str) -> dict:
     link = _atom_link(entry, "alternate", base).get("href", "")
     audio = enclosure.get("href", "")
     return {
-        "title": _atom_text(entry.find(f"{ATOM}title")),
+        "title": _atom_title(entry.find(f"{ATOM}title")),
         "pubDate": published,
         "link": link,
         "guid": _text(entry, f"{ATOM}id") or audio or link,
