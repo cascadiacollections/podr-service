@@ -298,6 +298,29 @@ async def test_real_sql_migrations_tracking_and_geo_fallback(harness):
     connection.close()
 
 
+async def test_suggestions_escape_like_wildcards(harness):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    for migration in sorted(Path("migrations").glob("*.sql")):
+        connection.executescript(migration.read_text())
+    harness.env.DB = Database(connection)
+    analytics = harness.service.analytics
+    for query in ("python podcasts", "100 days", "100% pure", "cat show", "c_t show", r"a\b test"):
+        await analytics.track_query(query, "us")
+
+    assert await analytics.suggestions("%%", 10) == []
+    assert await analytics.suggestions("__", 10) == []
+    assert await analytics.suggestions("100%", 10) == ["100% pure"]
+    assert await analytics.suggestions("c_t", 10) == ["c_t show"]
+    assert await analytics.suggestions(r"a\b", 10) == [r"a\b test"]
+
+    harness.env.FLAGS.get.return_value = "true"
+    response = await harness.client.get("/suggest", params={"q": "%%"})
+    assert response.status_code == 200
+    assert response.json() == {"suggestions": [], "query": "%%"}
+    connection.close()
+
+
 async def test_binding_failures_are_best_effort():
     db = SimpleNamespace(prepare=lambda _: (_ for _ in ()).throw(RuntimeError("offline")))
     analytics = Analytics(Runtime(SimpleNamespace(DB=db)))
