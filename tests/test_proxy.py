@@ -343,3 +343,99 @@ async def test_feed_without_a_declaration_reads_the_content_type_charset(content
         response = await client.get("/feed", params={"url": "https://feeds/x.xml"})
     assert response.status_code == 200
     assert response.json()["feed"]["title"] == title
+
+
+async def test_multimember_gzip_decodes_all_members():
+    import gzip
+
+    from container_src.main import DECODE_STEP, decoded_bytes
+
+    part1 = b"<rss><channel><title>Multi"
+    part2 = b"Member</title><item><guid>1</guid></item></channel></rss>"
+    member1, member2 = gzip.compress(part1), gzip.compress(part2)
+    combined = member1 + member2
+
+    class SplitStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield member1
+            yield member2
+
+    def handler(request):
+        stream = SplitStream() if request.url.path == "/split.xml" else httpx.ByteStream(combined)
+        return httpx.Response(200, stream=stream, headers={"content-encoding": "gzip"})
+
+    upstream, client = await container_client(handler)
+    async with upstream, client:
+        for path in ("/single.xml", "/split.xml"):
+            feed = await client.get("/feed", params={"url": f"https://feeds{path}"})
+            assert feed.status_code == 200
+            assert feed.json()["feed"]["title"] == "MultiMember"
+            proxied = await client.get("/", params={"url": f"https://feeds{path}"})
+            assert proxied.content == part1 + part2
+
+    # Member boundary right at DECODE_STEP stays bounded and keeps the second member.
+    exact = gzip.compress(b"a" * DECODE_STEP) + gzip.compress(b"tail")
+    response = httpx.Response(
+        200, stream=httpx.ByteStream(exact), headers={"content-encoding": "gzip"}
+    )
+    pieces = [piece async for piece in decoded_bytes(response)]
+    assert b"".join(pieces) == b"a" * DECODE_STEP + b"tail"
+    assert max(len(piece) for piece in pieces) <= DECODE_STEP
+
+
+async def test_truncated_compressed_bodies_fail_as_decoding_errors():
+    import gzip
+    import zlib
+
+    from container_src.main import decoded_bytes
+
+    raw_packer = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+    raw_deflate = raw_packer.compress(FEED_XML) + raw_packer.flush()
+    cases = [
+        ("gzip", gzip.compress(FEED_XML)[:-8]),
+        ("gzip", b"\x1f"),
+        ("gzip", gzip.compress(b"<rss>") + gzip.compress(b"</rss>")[:-4]),
+        ("deflate", zlib.compress(FEED_XML)[:-4]),
+        ("deflate", raw_deflate[:-2]),
+    ]
+    for coding, body in cases:
+        response = httpx.Response(
+            200, stream=httpx.ByteStream(body), headers={"content-encoding": coding}
+        )
+        with pytest.raises(httpx.DecodingError):
+            [piece async for piece in decoded_bytes(response)]
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            stream=httpx.ByteStream(gzip.compress(FEED_XML)[:-8]),
+            headers={"content-encoding": "gzip"},
+        )
+
+    upstream, client = await container_client(handler)
+    async with upstream, client:
+        response = await client.get("/feed", params={"url": "https://feeds/trunc.xml"})
+    assert response.status_code == 502
+    assert response.json()["message"] == "Could not download the feed"
+
+
+async def test_identity_with_raw_deflate_decodes():
+    import zlib
+
+    packer = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+    body = packer.compress(FEED_XML) + packer.flush()
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            stream=httpx.ByteStream(body),
+            headers={"content-encoding": "identity, deflate"},
+        )
+
+    upstream, client = await container_client(handler)
+    async with upstream, client:
+        feed = await client.get("/feed", params={"url": "https://feeds/x.xml"})
+        assert feed.status_code == 200
+        assert feed.json()["feed"]["title"] == "T"
+        proxied = await client.get("/", params={"url": "https://feeds/x.xml"})
+        assert proxied.content == FEED_XML

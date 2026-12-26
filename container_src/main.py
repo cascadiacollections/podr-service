@@ -84,6 +84,16 @@ def http_url(url: str) -> httpx.URL | None:
     return target if valid else None
 
 
+def _single_coding(content_encoding: str) -> str | None:
+    codings = [c.strip().lower() for c in content_encoding.split(",")]
+    codings = [c for c in codings if c and c != "identity"]
+    if not codings:
+        return None
+    if len(codings) > 1 or codings[0] not in {"gzip", "x-gzip", "deflate"}:
+        raise httpx.DecodingError(f"Unsupported content encoding: {content_encoding!r}")
+    return codings[0]
+
+
 def content_decoder(content_encoding: str):
     """A zlib decompressor for the response's content coding, or None for identity.
 
@@ -91,12 +101,8 @@ def content_decoder(content_encoding: str):
     feed. A coding this can't decode raises httpx.DecodingError, as httpx would
     for a body it can't decode.
     """
-    codings = [c.strip().lower() for c in content_encoding.split(",")]
-    codings = [c for c in codings if c and c != "identity"]
-    if not codings:
+    if _single_coding(content_encoding) is None:
         return None
-    if len(codings) > 1 or codings[0] not in {"gzip", "x-gzip", "deflate"}:
-        raise httpx.DecodingError(f"Unsupported content encoding: {content_encoding!r}")
     # 32 + MAX_WBITS reads a gzip or zlib header. decoded_bytes() swaps in a
     # raw inflater for a deflate body sent without one, as some servers do.
     return zlib.decompressobj(32 + zlib.MAX_WBITS)
@@ -111,17 +117,22 @@ def _wrapped(head: bytes) -> bool:
 
 async def decoded_bytes(upstream: httpx.Response) -> AsyncIterator[bytes]:
     """The response body, decoded at most DECODE_STEP bytes at a time."""
-    encoding = upstream.headers.get("content-encoding", "")
-    decoder = content_decoder(encoding)
-    if decoder is None:
+    coding = _single_coding(upstream.headers.get("content-encoding", ""))
+    if coding is None:
         async for data in upstream.aiter_bytes():
             yield data
         return
+    is_gzip = coding in {"gzip", "x-gzip"}
+    decoder = zlib.decompressobj(32 + zlib.MAX_WBITS)
     # "deflate" is meant to be zlib-wrapped, but some servers send a raw stream;
     # its first two bytes tell which.
-    undecided = encoding.strip().lower() == "deflate"
+    undecided = coding == "deflate"
     head = b""
+    received = False
     async for data in upstream.aiter_raw():
+        if not data:
+            continue
+        received = True
         if undecided:
             head += data
             if len(head) < 2:
@@ -130,6 +141,8 @@ async def decoded_bytes(upstream: httpx.Response) -> AsyncIterator[bytes]:
             if not _wrapped(data):
                 decoder = zlib.decompressobj(-zlib.MAX_WBITS)
         while True:
+            if is_gzip and decoder.eof and data:
+                decoder = zlib.decompressobj(32 + zlib.MAX_WBITS)
             try:
                 out = decoder.decompress(data, DECODE_STEP)
             except zlib.error as exc:
@@ -139,9 +152,15 @@ async def decoded_bytes(upstream: httpx.Response) -> AsyncIterator[bytes]:
             data = decoder.unconsumed_tail
             # A full step may leave output pending even with all input taken.
             if not data and len(out) < DECODE_STEP:
+                if is_gzip and decoder.eof and decoder.unused_data:
+                    data = decoder.unused_data
+                    decoder = zlib.decompressobj(32 + zlib.MAX_WBITS)
+                    continue
                 break
     if head:
         raise httpx.DecodingError("Truncated deflate body")
+    if received and not decoder.eof:
+        raise httpx.DecodingError("Truncated compressed body")
 
 
 async def until(deadline: float, chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
