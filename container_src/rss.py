@@ -25,7 +25,6 @@ import re
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from itertools import chain
 from urllib.parse import urljoin
 from xml.parsers import expat
 
@@ -394,17 +393,27 @@ def _rss_channel(channel, base: str) -> dict:
     }
 
 
+def _is_media_image(candidate) -> bool:
+    medium = candidate.get("medium", "").strip().lower()
+    media_type = candidate.get("type", "").strip().lower()
+    return medium == "image" or media_type.startswith("image/")
+
+
 def _rss_enclosures(item, base: str):
     # Preserve priority: RSS enclosures, then direct Media RSS content.
-    for candidate in chain(item.iterfind("enclosure"), item.iterfind(f"{MEDIA}content")):
+    for candidate in item.iterfind("enclosure"):
         yield candidate, _url_attr(candidate, "url", base)
+    for candidate in item.iterfind(f"{MEDIA}content"):
+        # Direct Media RSS entries often carry episode artwork; skip images.
+        if not _is_media_image(candidate):
+            yield candidate, _url_attr(candidate, "url", base)
     for group in item.iterfind(f"{MEDIA}group"):
         group_base = _base(group, base)
         for candidate in group.iterfind(f"{MEDIA}content"):
             # Groups can also contain artwork; only consider identified audio.
-            is_audio = candidate.get("medium") == "audio" or candidate.get(
+            is_audio = candidate.get("medium", "").strip().lower() == "audio" or candidate.get(
                 "type", ""
-            ).lower().startswith("audio/")
+            ).strip().lower().startswith("audio/")
             if is_audio and (url := _url_attr(candidate, "url", group_base)):
                 yield candidate, url
 
