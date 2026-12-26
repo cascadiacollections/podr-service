@@ -689,6 +689,11 @@ def test_unclosed_angle_brackets_in_a_description_strip_in_linear_time():
         ("Thu, 05 Mars 2024 10:00:00 +0000", "Thu, 05 Mars 2024 10:00:00 +0000"),
         # RFC 3339 allows lowercase "t" and "z".
         ("2026-01-15t12:00:00z", "2026-01-15T12:00:00Z"),
+        # Colon-separated numeric offsets in RFC 822 dates must not be dropped as UTC.
+        ("Thu, 05 Dec 2024 10:00:00 -05:00", "2024-12-05T15:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 +05:30", "2024-12-05T04:30:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 PM -05:00", "2024-12-06T03:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 -05:00 (EST)", "2024-12-05T15:00:00Z"),
     ],
 )
 def test_common_rfc_822_variants_are_read(date, expected):
