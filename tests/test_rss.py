@@ -187,6 +187,23 @@ def test_rss_falls_through_direct_media_image_to_grouped_audio():
     }
 
 
+@pytest.mark.parametrize("grouped", [False, True])
+def test_rss_uses_media_content_file_size_as_enclosure_length(grouped):
+    content = '<media:content url="episode.mp3" type="audio/mpeg" fileSize="12345"/>'
+    if grouped:
+        content = f"<media:group>{content}</media:group>"
+    xml = rss(f'<item xmlns:media="http://search.yahoo.com/mrss/">{content}</item>')
+
+    episode = parse_feed(xml, 10, "https://feeds.example/show/rss")["items"][0]
+
+    assert episode["enclosure"] == {
+        "link": "https://feeds.example/show/episode.mp3",
+        "type": "audio/mpeg",
+        "length": "12345",
+        "duration": "",
+    }
+
+
 def test_rss_does_not_treat_image_only_media_content_as_enclosure():
     xml = rss(
         '<item xmlns:media="http://search.yahoo.com/mrss/">'
