@@ -93,9 +93,13 @@ class PublicOnlyTransport(httpx.AsyncBaseTransport):
         url = request.url
         if url.scheme not in {"http", "https"} or not url.host:
             raise BlockedDestination("Destination is not allowed", request=request)
+        # Use the ASCII IDNA2008 wire host for DNS and TLS SNI: url.host decodes
+        # punycode to Unicode, which Python's stdlib IDNA2003 codec in getaddrinfo
+        # and ssl remaps to a different domain for names like "straße.example".
+        wire_host = url.raw_host.decode("ascii")
         port = url.port or (443 if url.scheme == "https" else 80)
         try:
-            address = await public_address(url.host, port, self.resolver)
+            address = await public_address(wire_host, port, self.resolver)
         except httpx.RequestError as exc:
             exc.request = request
             raise
@@ -116,7 +120,7 @@ class PublicOnlyTransport(httpx.AsyncBaseTransport):
             url.copy_with(host=str(address)),
             headers=headers,
             stream=request.stream,
-            extensions={**request.extensions, "sni_hostname": url.host},
+            extensions={**request.extensions, "sni_hostname": wire_host},
         )
         return await self.inner.handle_async_request(pinned)
 
