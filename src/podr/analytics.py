@@ -47,14 +47,16 @@ class Analytics:
         if db is None or len(prefix) < 2:
             return []
         date = (datetime.now(UTC) - timedelta(days=30)).date().isoformat()
+        # Escape SQLite LIKE wildcards so "%", "_" and "\" match literally.
+        escaped = prefix.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         try:
             result = self.runtime.native(
                 await db.prepare(
                     "SELECT query_normalized, SUM(search_count) AS total_count FROM search_queries "
-                    "WHERE query_normalized LIKE ? || '%' AND date >= ? "
+                    "WHERE query_normalized LIKE ? ESCAPE '\\' AND date >= ? "
                     "GROUP BY query_normalized ORDER BY total_count DESC LIMIT ?"
                 )
-                .bind(prefix.lower(), date, limit)
+                .bind(f"{escaped}%", date, limit)
                 .all()
             )
             return [row["query_normalized"] for row in result["results"]]
