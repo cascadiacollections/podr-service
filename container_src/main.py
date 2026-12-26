@@ -354,9 +354,17 @@ async def proxy(request: Request, url: str | None = None):
         finally:
             await upstream.aclose()
 
+    # Read raw bytes as Latin-1 so UTF-8 header values never fail Starlette's
+    # Latin-1 encoding (a 500 that also bypassed closing the upstream stream).
+    raw = {name.lower(): value for name, value in upstream.headers.raw}
+    content_type = (
+        raw[b"content-type"].decode("latin-1")
+        if b"content-type" in raw
+        else "application/octet-stream"
+    )
     return StreamingResponse(
         body(),
         status_code=upstream.status_code,
-        headers={"Content-Type": upstream.headers.get("content-type", "application/octet-stream")},
+        headers={"Content-Type": content_type},
         background=BackgroundTask(upstream.aclose),
     )

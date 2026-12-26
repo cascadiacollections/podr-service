@@ -464,3 +464,32 @@ async def test_identity_with_raw_deflate_decodes():
         assert feed.json()["feed"]["title"] == "T"
         proxied = await client.get("/", params={"url": "https://feeds/x.xml"})
         assert proxied.content == FEED_XML
+
+
+async def test_proxy_preserves_raw_non_ascii_content_type_and_closes_upstream():
+    raw_content_type = "application/json; title=café’".encode()
+    closed = False
+
+    class TrackedStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"ok":true}'
+
+        async def aclose(self):
+            nonlocal closed
+            closed = True
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            stream=TrackedStream(),
+            headers=[(b"content-type", raw_content_type)],
+        )
+
+    upstream, client = await container_client(handler)
+    async with upstream, client:
+        response = await client.get("/", params={"url": "https://feeds/x.json"})
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+    assert dict(response.headers.raw)[b"content-type"] == raw_content_type
+    assert closed is True
