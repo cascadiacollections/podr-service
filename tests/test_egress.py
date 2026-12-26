@@ -242,6 +242,43 @@ async def test_transport_rejects_non_http_schemes():
         await transport.handle_async_request(httpx.Request("GET", "ftp://example.com/"))
 
 
+@pytest.mark.parametrize(
+    ("url", "expected_host"),
+    [
+        ("https://straße.example/feed", "xn--strae-oqa.example"),
+        ("https://xn--strae-oqa.example/feed", "xn--strae-oqa.example"),
+        ("https://βόλος.example/feed", "xn--nxasmm1c.example"),
+    ],
+)
+async def test_idna2008_hosts_resolve_and_verify_tls_with_ascii_wire_host(url, expected_host):
+    resolved_hosts: list[str] = []
+    seen_requests: list[httpx.Request] = []
+
+    async def resolver(host: str, port: int) -> list[str]:
+        resolved_hosts.append(host)
+        return [PUBLIC]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(request)
+        return feed_host(request)
+
+    transport = PublicOnlyTransport(httpx.MockTransport(handler), resolver)
+    async with httpx.AsyncClient(transport=transport) as client:
+        response = await client.get(url)
+
+    assert response.status_code == 200
+    assert resolved_hosts == [expected_host]
+    (pinned,) = seen_requests
+    assert pinned.headers["host"] == expected_host
+    assert pinned.extensions["sni_hostname"] == expected_host
+    # Verify Python's ssl layer keeps the IDNA2008 A-label rather than remapping via IDNA2003.
+    ctx = ssl.create_default_context()
+    ssl_obj = ctx.wrap_bio(
+        ssl.MemoryBIO(), ssl.MemoryBIO(), server_hostname=pinned.extensions["sni_hostname"]
+    )
+    assert ssl_obj.server_hostname == expected_host
+
+
 async def test_https_hosts_sharing_an_ip_do_not_reuse_each_others_tls_session():
     import httpcore
 
