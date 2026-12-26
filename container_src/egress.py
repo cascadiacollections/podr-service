@@ -103,10 +103,18 @@ class PublicOnlyTransport(httpx.AsyncBaseTransport):
         # and sni_hostname keeps TLS verifying the certificate against the hostname.
         # httpx reattaches the original request to the response, so response.url and
         # redirect resolution still see the hostname, not the address.
+        headers = request.headers
+        if url.scheme == "https":
+            # httpcore pools keep-alive connections by URL origin only, ignoring
+            # sni_hostname. Because host is rewritten to the resolved IP, pooling
+            # would reuse one host's TLS session (SNI and verified certificate) for
+            # another host sharing the same IP.
+            headers = headers.copy()
+            headers["connection"] = "close"
         pinned = httpx.Request(
             request.method,
             url.copy_with(host=str(address)),
-            headers=request.headers,
+            headers=headers,
             stream=request.stream,
             extensions={**request.extensions, "sni_hostname": url.host},
         )

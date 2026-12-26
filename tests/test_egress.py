@@ -2,6 +2,7 @@
 
 import asyncio
 import ipaddress
+import ssl
 
 import httpx
 import pytest
@@ -239,6 +240,74 @@ async def test_transport_rejects_non_http_schemes():
     transport = PublicOnlyTransport(httpx.MockTransport(feed_host))
     with pytest.raises(BlockedDestination):
         await transport.handle_async_request(httpx.Request("GET", "ftp://example.com/"))
+
+
+async def test_https_hosts_sharing_an_ip_do_not_reuse_each_others_tls_session():
+    import httpcore
+
+    tls_handshakes: list[tuple[str, str | None]] = []
+    sent_requests: list[tuple[str | None, str]] = []
+
+    class RecordingStream(httpcore.AsyncNetworkStream):
+        def __init__(self, host: str):
+            self.host = host
+            self.sni: str | None = None
+
+        async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:  # noqa: ASYNC109
+            return b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+
+        async def write(self, buffer: bytes, timeout: float | None = None) -> None:  # noqa: ASYNC109
+            if not buffer:
+                return
+            for line in buffer.decode("latin-1").splitlines():
+                if line.lower().startswith("host:"):
+                    sent_requests.append((self.sni, line.split(":", 1)[1].strip()))
+
+        async def aclose(self) -> None:
+            pass
+
+        async def start_tls(
+            self,
+            ssl_context: ssl.SSLContext,
+            server_hostname: str | None = None,
+            timeout: float | None = None,  # noqa: ASYNC109
+        ) -> httpcore.AsyncNetworkStream:
+            self.sni = server_hostname
+            tls_handshakes.append((self.host, server_hostname))
+            return self
+
+        def get_extra_info(self, info: str) -> object:
+            return None
+
+    class RecordingBackend(httpcore.AsyncNetworkBackend):
+        async def connect_tcp(
+            self,
+            host: str,
+            port: int,
+            timeout: float | None = None,  # noqa: ASYNC109
+            local_address: str | None = None,
+            socket_options: object = None,
+        ) -> httpcore.AsyncNetworkStream:
+            return RecordingStream(host)
+
+    async def resolver(host: str, port: int) -> list[str]:
+        return [PUBLIC]
+
+    inner = httpx.AsyncHTTPTransport()
+    inner._pool = httpcore.AsyncConnectionPool(network_backend=RecordingBackend())
+    transport = PublicOnlyTransport(inner, resolver)
+
+    async with httpx.AsyncClient(transport=transport) as client:
+        first = await client.get("https://show-a.example/feed")
+        second = await client.get("https://show-b.example/feed")
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert tls_handshakes == [(PUBLIC, "show-a.example"), (PUBLIC, "show-b.example")]
+    assert sent_requests == [
+        ("show-a.example", "show-a.example"),
+        ("show-b.example", "show-b.example"),
+    ]
 
 
 async def trickling_server(head: bytes, drip: bytes):
