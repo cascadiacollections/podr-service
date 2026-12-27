@@ -692,8 +692,14 @@ def test_unclosed_angle_brackets_in_a_description_strip_in_linear_time():
         # Colon-separated numeric offsets in RFC 822 dates must not be dropped as UTC.
         ("Thu, 05 Dec 2024 10:00:00 -05:00", "2024-12-05T15:00:00Z"),
         ("Thu, 05 Dec 2024 10:00:00 +05:30", "2024-12-05T04:30:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00-05:00", "2024-12-05T15:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00+05:30", "2024-12-05T04:30:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 +5:30", "2024-12-05T04:30:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 -5:00", "2024-12-05T15:00:00Z"),
         ("Thu, 05 Dec 2024 10:00:00 PM -05:00", "2024-12-06T03:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00PM-05:00", "2024-12-06T03:00:00Z"),
         ("Thu, 05 Dec 2024 10:00:00 -05:00 (EST)", "2024-12-05T15:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00-05:00 (EST)", "2024-12-05T15:00:00Z"),
     ],
 )
 def test_common_rfc_822_variants_are_read(date, expected):
