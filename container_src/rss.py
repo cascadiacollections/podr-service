@@ -516,11 +516,20 @@ def _atom_link(element, rel: str, base: str) -> dict:
     return {}
 
 
+def _atom_author(element) -> str:
+    """Return the first nonblank author name at this level."""
+    if element is not None:
+        for author in element.iterfind(f"{ATOM}author"):
+            if name := _text(author, f"{ATOM}name"):
+                return name
+    return ""
+
+
 def _atom_feed(root, base: str) -> dict:
     return {
         "title": _atom_title(root.find(f"{ATOM}title")),
         "link": _atom_link(root, "alternate", base).get("href", ""),
-        "author": _text(root, f"{ATOM}author/{ATOM}name"),
+        "author": _atom_author(root),
         "description": _atom_description(root.find(f"{ATOM}subtitle")),
         "image": _url_text(root, f"{ATOM}logo", base) or _url_text(root, f"{ATOM}icon", base),
     }
@@ -537,9 +546,7 @@ def _atom_entry(entry, base: str, feed_author: str) -> dict:
         "link": link,
         "guid": _text(entry, f"{ATOM}id") or audio or link,
         # Atom entries inherit attribution from their source, then their feed.
-        "author": _text(entry, f"{ATOM}author/{ATOM}name")
-        or _text(entry, f"{ATOM}source/{ATOM}author/{ATOM}name")
-        or feed_author,
+        "author": _atom_author(entry) or _atom_author(entry.find(f"{ATOM}source")) or feed_author,
         "thumbnail": "",
         "description": _atom_description(
             entry.find(f"{ATOM}summary"), entry.find(f"{ATOM}content")
