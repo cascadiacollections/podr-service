@@ -70,9 +70,7 @@ _MONTHS = {
 }
 _MONTH_WORD = re.compile(r"\b[A-Za-z]{3,}\b\.?")
 _TWELVE_HOUR = re.compile(r"\b(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp])\.?[Mm]\b\.?")
-_COLON_OFFSET = re.compile(
-    r"(?:\s+|(?<=\d{2}:\d{2}))([+-])([01]?[0-9]|2[0-3]):([0-5][0-9])(?=\s|$)"
-)
+_COLON_OFFSET = re.compile(r"(?:\s+|(?<=\d:\d{2}))([+-])([01]?[0-9]|2[0-3]):([0-5][0-9])(?=\s|$)")
 _DATE_ONLY = re.compile(r"^(?:[A-Za-z]+\.?,?\s+)?(\d{1,2}\s+[A-Za-z]{3}\s+\d{2,4})$")
 _EXPAT_ENCODINGS = {"UTF-8", "UTF-16", "UTF-16BE", "UTF-16LE", "ISO-8859-1", "US-ASCII"}
 # Python codecs that no document is written in. punycode decodes in quadratic
