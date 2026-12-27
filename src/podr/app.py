@@ -119,12 +119,6 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                 if not await svc.runtime.rate_allowed(ip):
                     raise APIError("Rate limit exceeded", 429)
             response = await call_next(request)
-            if head:
-                # Run as GET, send its status and headers without the body.
-                async for _ in response.body_iterator:
-                    pass
-                headers = {k: v for k, v in response.headers.items() if k != "content-length"}
-                response = Response(status_code=response.status_code, headers=headers)
         except APIError as exc:
             response = PlainTextResponse(str(exc), status_code=exc.status)
         except UpstreamError as exc:
@@ -136,6 +130,13 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             # caller.
             logger.exception("Request failed: %s", request_id)
             response = PlainTextResponse("Internal Server Error", status_code=500)
+        if head:
+            # Run as GET, send its status and headers without the body (including errors).
+            if hasattr(response, "body_iterator"):
+                async for _ in response.body_iterator:
+                    pass
+            headers = {k: v for k, v in response.headers.items() if k != "content-length"}
+            response = Response(status_code=response.status_code, headers=headers)
         response.headers.update({**SECURITY_HEADERS, **CORS_HEADERS})
         duration = (time.monotonic() - started) * 1000
         endpoint = getattr(request.state, "endpoint", "error")

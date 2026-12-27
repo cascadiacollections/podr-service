@@ -305,7 +305,10 @@ async def test_deep_health_is_rate_limited(harness):
     # Each one costs a container request and an iTunes request.
     harness.env.RATE_LIMITER = SimpleNamespace(limit=AsyncMock(return_value={"success": False}))
     assert (await harness.client.get("/health/deep")).status_code == 429
-    assert (await harness.client.head("/health/deep")).status_code == 429
+    head = await harness.client.head("/health/deep")
+    assert head.status_code == 429
+    assert head.content == b""
+    assert head.headers.get("content-length") in {None, "0"}
     assert harness.upstream.call_count == 0
     assert (await harness.client.get("/health")).status_code == 200
 
