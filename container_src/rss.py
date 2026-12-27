@@ -349,7 +349,8 @@ def _atom_description(*elements) -> str:
             # Do not interpret their literal text as escaped HTML.
             if element.get("type", "text") in ("text", "text/plain", "xhtml"):
                 return _SPACE.sub(" ", text).strip()[:DESCRIPTION_LIMIT]
-            return _plain(text)
+            if description := _plain(text):
+                return description
     return ""
 
 

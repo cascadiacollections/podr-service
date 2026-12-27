@@ -848,6 +848,17 @@ def test_atom_descriptions_respect_their_text_type():
     }
 
 
+def test_atom_description_uses_content_when_html_summary_renders_blank():
+    xml = b"""<feed xmlns="http://www.w3.org/2005/Atom">
+      <entry><id>episode</id>
+        <summary type="html">&lt;p&gt;&amp;nbsp;&lt;br&gt;&lt;/p&gt;</summary>
+        <content type="html">&lt;p&gt;Episode notes&lt;/p&gt;</content>
+      </entry>
+    </feed>"""
+
+    assert parse_feed(xml, 10)["items"][0]["description"] == "Episode notes"
+
+
 def test_atom_titles_respect_their_text_type():
     xml = b"""<feed xmlns="http://www.w3.org/2005/Atom">
       <title type="html">The &lt;i&gt;Daily&lt;/i&gt; &amp;amp; Friends</title>
