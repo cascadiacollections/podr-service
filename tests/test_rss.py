@@ -732,6 +732,9 @@ def test_unclosed_angle_brackets_in_a_description_strip_in_linear_time():
         ("Thu, 05 Dec 2024 10:00:00PM-05:00", "2024-12-06T03:00:00Z"),
         ("Thu, 05 Dec 2024 10:00:00 -05:00 (EST)", "2024-12-05T15:00:00Z"),
         ("Thu, 05 Dec 2024 10:00:00-05:00 (EST)", "2024-12-05T15:00:00Z"),
+        ("Thu, 05 Dec 2024 9:05-05:00", "2024-12-05T14:05:00Z"),
+        ("Thu, 05 Dec 2024 9:05+05:30", "2024-12-05T03:35:00Z"),
+        ("Thu, 05 Dec 2024 9:05-05:00 (EST)", "2024-12-05T14:05:00Z"),
     ],
 )
 def test_common_rfc_822_variants_are_read(date, expected):
