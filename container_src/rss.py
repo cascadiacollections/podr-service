@@ -423,13 +423,21 @@ def _duration(value: str) -> int | str:
         return value
 
 
+def _rss_description(element: ET.Element, *paths: str) -> str:
+    for path in paths:
+        # A nonempty HTML placeholder can render as blank; try the next field.
+        if description := _plain(_text(element, path)):
+            return description
+    return ""
+
+
 def _rss_channel(channel, base: str) -> dict:
     image = channel.find("image")
     return {
         "title": _text(channel, "title"),
         "link": _url_text(channel, "link", base),
         "author": _text(channel, f"{ITUNES}author"),
-        "description": _plain(_text(channel, "description") or _text(channel, f"{ITUNES}summary")),
+        "description": _rss_description(channel, "description", f"{ITUNES}summary"),
         "image": _url_attr(channel.find(f"{ITUNES}image"), "href", base)
         or _url_text(image, "url", _base(image, base)),
     }
@@ -480,10 +488,8 @@ def _rss_item(item, base: str) -> dict:
         "guid": _text(item, "guid") or audio or link,
         "author": _text(item, f"{ITUNES}author") or _text(item, "author"),
         "thumbnail": _url_attr(item.find(f"{ITUNES}image"), "href", base),
-        "description": _plain(
-            _text(item, "description")
-            or _text(item, f"{ITUNES}summary")
-            or _text(item, f"{CONTENT}encoded")
+        "description": _rss_description(
+            item, "description", f"{ITUNES}summary", f"{CONTENT}encoded"
         ),
         "enclosure": {
             "link": audio,

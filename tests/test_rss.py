@@ -352,6 +352,38 @@ def test_rss_does_not_count_items_embedded_in_extensions():
     assert [i["guid"] for i in parse_feed(xml, 1)["items"]] == ["episode"]
 
 
+@pytest.mark.parametrize(
+    ("description", "summary", "expected"),
+    [
+        ("<p>Primary notes</p>", "<p>Summary notes</p>", "Primary notes"),
+        ("<p>&nbsp;<br></p>", "<p>Summary notes</p>", "Summary notes"),
+        ("<p>&nbsp;<br></p>", "<div> </div>", "Full notes"),
+    ],
+)
+def test_rss_episode_uses_first_description_that_renders_text(description, summary, expected):
+    xml = rss(
+        item(
+            "ep",
+            extra=f"<description><![CDATA[{description}]]></description>"
+            f"<itunes:summary><![CDATA[{summary}]]></itunes:summary>"
+            '<content:encoded xmlns:content="http://purl.org/rss/1.0/modules/content/">'
+            "<![CDATA[<p>Full notes</p>]]></content:encoded>",
+        )
+    )
+
+    assert parse_feed(xml, 10)["items"][0]["description"] == expected
+
+
+def test_rss_channel_uses_itunes_summary_when_description_renders_blank():
+    xml = rss(
+        "",
+        "<title>Show</title><description><![CDATA[<p>&nbsp;</p>]]></description>"
+        "<itunes:summary>Show notes</itunes:summary>",
+    )
+
+    assert parse_feed(xml, 10)["feed"]["description"] == "Show notes"
+
+
 def test_cdata_and_html_descriptions_become_capped_plain_text():
     body = "<p>Hello &amp; <b>welcome</b></p>" + "x" * 1000
     xml = rss(item("ep", extra=f"<description><![CDATA[{body}]]></description>"))
