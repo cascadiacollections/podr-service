@@ -304,13 +304,19 @@ def test_atom_skips_links_without_an_href():
 def test_atom_entry_author_uses_entry_then_source_then_feed():
     xml = b"""<feed xmlns="http://www.w3.org/2005/Atom">
       <title>Atom Show</title><id>urn:feed</id><updated>2026-01-01T00:00:00Z</updated>
+      <author><name> </name></author>
       <author><name>Feed Host</name></author>
       <entry><title>Original</title><id>urn:original</id><updated>2026-01-01T00:00:00Z</updated>
+        <author><name/></author>
         <author><name>Episode Host</name></author>
+        <author><name>Second Episode Host</name></author>
         <source><author><name>Source Host</name></author></source>
       </entry>
       <entry><title>Imported</title><id>urn:imported</id><updated>2026-01-01T00:00:00Z</updated>
-        <source><author><name>Source Host</name></author></source>
+        <source>
+          <author><name> </name></author>
+          <author><name>Source Host</name></author>
+        </source>
       </entry>
       <entry><title>Regular</title><id>urn:regular</id><updated>2026-01-01T00:00:00Z</updated>
         <source><title>Source Show</title></source>
