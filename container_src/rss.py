@@ -350,7 +350,9 @@ def _atom_description(*elements) -> str:
         if text := _atom_text(element):
             # XML has already decoded the entities in plain text and XHTML.
             # Do not interpret their literal text as escaped HTML.
-            if element.get("type", "text") in ("text", "text/plain", "xhtml"):
+            kind = element.get("type", "text")
+            media_type = kind.partition(";")[0].strip().lower()
+            if kind in ("text", "xhtml") or media_type == "text/plain":
                 return _SPACE.sub(" ", text).strip()[:DESCRIPTION_LIMIT]
             if description := _plain(text):
                 return description
