@@ -24,7 +24,7 @@ from podr.config import (
     TTL_TOP,
     WARM_QUERIES,
 )
-from podr.runtime import CacheEntry, FetchResult, Runtime
+from podr.runtime import CacheEntry, FetchResult, Runtime, rss_header
 from podr.validation import APIError
 
 logger = logging.getLogger("podr")
@@ -127,7 +127,7 @@ class Podcasts:
         # failure is not an error from either API.
         try:
             response, _ = await self.upstream.get(url, TTL_DETAIL, header_only=True, breaker=False)
-            channel = response.body.split("<item>", 1)[0]
+            channel = rss_header(response.body)
             for tag in ("itunes:summary", "description"):
                 # find(), not a lazy regex: with no closing tag the regex
                 # rescanned to the end from every opening one.

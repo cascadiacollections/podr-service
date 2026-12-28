@@ -340,6 +340,52 @@ async def test_rss_stops_reading_at_first_episode(harness):
     assert await harness.service.rss_description("https://feed.test/rss") == "Channel summary"
 
 
+@pytest.mark.parametrize(
+    "item_open",
+    [
+        b'<item rdf:about="https://example.com/ep1">',
+        b'<item id="1">',
+        b"<ITEM>",
+    ],
+)
+async def test_rss_stops_reading_at_attributed_or_uppercase_item_tag(harness, item_open):
+    class Feed(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"<channel><description>Channel summary</description>"
+            yield item_open
+            raise AssertionError("Episode payload must not be consumed")
+
+    harness.upstream.return_value = httpx.Response(200, stream=Feed())
+    assert await harness.service.rss_description("https://feed.test/rss") == "Channel summary"
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            "<rss><channel><description>Show summary</description>"
+            '<item rdf:about="https://example.com/ep1">'
+            "<itunes:summary>Episode summary</itunes:summary></item></channel></rss>",
+            "Show summary",
+        ),
+        (
+            "<rss><channel><title>Show</title><items>3</items>"
+            '<item id="1"><description>Episode description</description></item></channel></rss>',
+            None,
+        ),
+        (
+            "<rss><channel><title>Show</title>"
+            "<description>Show description</description>"
+            "<ITEM><itunes:summary>Episode summary</itunes:summary></ITEM></channel></rss>",
+            "Show description",
+        ),
+    ],
+)
+async def test_rss_description_ignores_attributed_and_uppercase_item_tags(harness, body, expected):
+    harness.upstream.return_value = httpx.Response(200, text=body)
+    assert await harness.service.rss_description("https://feed.test/rss") == expected
+
+
 async def test_rss_description_with_unclosed_tags_is_linear(harness):
     body = (
         "<rss><channel>"

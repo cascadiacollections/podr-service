@@ -4,6 +4,7 @@ import asyncio
 import codecs
 import json
 import logging
+import re
 import time
 from collections.abc import Awaitable
 from dataclasses import dataclass, field
@@ -15,9 +16,15 @@ import httpx
 from podr.config import UPSTREAM_HEADERS
 
 logger = logging.getLogger("podr")
+_ITEM_START = re.compile(r"<item(?=[\s>/])", re.I)
 # The container's /feed route reports the feed host's validators and lifetime in
 # these (container_src/main.py); container_get keeps them, lowercased.
 UPSTREAM_META = ("x-upstream-etag", "x-upstream-last-modified", "x-upstream-max-age")
+
+
+def rss_header(body: str) -> str:
+    """Return the RSS text before the first ``<item>`` element, including attributed tags."""
+    return _ITEM_START.split(body, 1)[0]
 
 
 @dataclass
@@ -72,11 +79,13 @@ class Runtime:
                 async for chunk in response.aiter_text():
                     chunks.append(chunk)
                     length += len(chunk)
-                    if header_only and ("<item>" in "".join(chunks[-2:]) or length >= 1_048_576):
+                    if header_only and (
+                        _ITEM_START.search("".join(chunks[-2:])) or length >= 1_048_576
+                    ):
                         break
                 body = "".join(chunks)
                 if header_only:
-                    body = body.split("<item>", 1)[0][:1_048_576]
+                    body = rss_header(body)[:1_048_576]
                 return FetchResult(
                     body,
                     response.status_code,
@@ -231,12 +240,14 @@ class CloudflareRuntime(Runtime):
                     if chunk.done:
                         body += decoder.decode(b"", final=True)
                         break
-                    body += decoder.decode(bytes(chunk.value.to_py()))
-                    if "<item>" in body:
+                    decoded = decoder.decode(bytes(chunk.value.to_py()))
+                    start = max(0, len(body) - 5)
+                    body += decoded
+                    if _ITEM_START.search(body, start):
                         break
             finally:
                 await reader.cancel()
-            body = body.split("<item>", 1)[0][:1_048_576]
+            body = rss_header(body)[:1_048_576]
         else:
             body = await response.text()
         return FetchResult(
