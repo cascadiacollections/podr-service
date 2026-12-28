@@ -360,6 +360,26 @@ async def test_rss_stops_reading_at_attributed_or_uppercase_item_tag(harness, it
 
 
 @pytest.mark.parametrize(
+    "parts",
+    [
+        (b"<i", b"te", b"m>"),
+        (b"<", b"i", b"t", b"e", b"m", b" "),
+        (b"<I", b"TE", b"M/"),
+    ],
+)
+async def test_rss_stops_reading_when_item_tag_spans_multiple_chunks(harness, parts):
+    class Feed(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"<channel><description>Channel summary</description>"
+            for part in parts:
+                yield part
+            raise AssertionError("Episode payload must not be consumed")
+
+    harness.upstream.return_value = httpx.Response(200, stream=Feed())
+    assert await harness.service.rss_description("https://feed.test/rss") == "Channel summary"
+
+
+@pytest.mark.parametrize(
     ("body", "expected"),
     [
         (
