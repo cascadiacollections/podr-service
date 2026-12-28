@@ -70,6 +70,11 @@ _MONTHS = {
 }
 _MONTH_WORD = re.compile(r"\b[A-Za-z]{3,}\b\.?")
 _TWELVE_HOUR = re.compile(r"\b(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp])\.?[Mm]\b\.?")
+_ZONE_OFFSET = re.compile(
+    r"(?:\s+|(?<=\d:\d{2}))(?:GMT|UTC)\s*"
+    r"([+-])([01]?[0-9]|2[0-3])(?::?([0-5][0-9]))?(?=\s|\(|$)",
+    re.I,
+)
 _NUMERIC_OFFSET = re.compile(
     r"(?:\s+|(?<=\d:\d{2}))([+-])([01]?[0-9]|2[0-3]):?([0-5][0-9])(?=\s|\(|$)"
 )
@@ -381,6 +386,9 @@ def _rfc822(value: str) -> str:
     """
     value = _MONTH_WORD.sub(_month_abbreviation, value)
     value = _TWELVE_HOUR.sub(_twenty_four_hour, value)
+    value = _ZONE_OFFSET.sub(
+        lambda match: f" {match[1]}{int(match[2]):02d}{match[3] or '00'} ", value
+    )
     value = _NUMERIC_OFFSET.sub(lambda match: f" {match[1]}{int(match[2]):02d}{match[3]} ", value)
     if date_only := _DATE_ONLY.match(value):
         # email.utils only skips nonstandard weekdays when followed by a comma.
