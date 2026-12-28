@@ -518,10 +518,12 @@ def _rss_item(item, base: str) -> dict:
 
 def _atom_link(element, rel: str, base: str) -> dict:
     """The first nonempty link with ``rel``, resolved against the in-scope base."""
-    # RFC 4287 §4.2.7.2 treats short relation names as aliases for these IRIs.
+    # RFC 4287 §4.2.7.2 treats short relation names as aliases for these IRIs,
+    # and registered relation names compare case-insensitively (RFC 8288 §2.1).
     relation_iri = f"http://www.iana.org/assignments/relation/{rel}"
     for link in element.findall(f"{ATOM}link"):
-        if link.get("rel", "alternate") in (rel, relation_iri):
+        value = link.get("rel", "alternate").strip()
+        if value.lower() == rel or value == relation_iri:
             href = _url_attr(link, "href", base)
             if href:
                 return {**link.attrib, "href": href}
