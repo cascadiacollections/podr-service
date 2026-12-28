@@ -134,13 +134,20 @@ class Podcasts:
                 start = channel.find(f"<{tag}>")
                 end = channel.find(f"</{tag}>", start) if start != -1 else -1
                 if end != -1:
-                    # Feeds indent the CDATA section, and text outside one is
-                    # still XML-escaped.
+                    # Feeds indent CDATA sections and may split them (e.g. to
+                    # escape "]]>"); text outside CDATA is still XML-escaped.
                     value = channel[start + len(tag) + 2 : end].strip()
-                    if value.startswith("<![CDATA[") and value.endswith("]]>"):
-                        value = value[9:-3]
-                    else:
-                        value = html.unescape(value)
+                    parts: list[str] = []
+                    pos = 0
+                    while (cdata_start := value.find("<![CDATA[", pos)) != -1:
+                        cdata_end = value.find("]]>", cdata_start + 9)
+                        if cdata_end == -1:
+                            break
+                        parts.append(html.unescape(value[pos:cdata_start]))
+                        parts.append(value[cdata_start + 9 : cdata_end])
+                        pos = cdata_end + 3
+                    parts.append(html.unescape(value[pos:]))
+                    value = "".join(parts)
                     if value.strip():
                         return value.strip()[:500]
         except Exception:
