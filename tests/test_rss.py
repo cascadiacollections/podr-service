@@ -281,6 +281,39 @@ def test_atom_recognizes_iana_relation_iris():
     }
 
 
+@pytest.mark.parametrize(
+    ("alt_rel", "enc_rel"),
+    [
+        ("ALTERNATE", "ENCLOSURE"),
+        (" alternate ", " enclosure "),
+        ("Alternate", "Enclosure"),
+        (
+            "  http://www.iana.org/assignments/relation/alternate  ",
+            "  http://www.iana.org/assignments/relation/enclosure  ",
+        ),
+    ],
+)
+def test_atom_link_relations_match_case_insensitively_and_trim_whitespace(alt_rel, enc_rel):
+    xml = f"""<feed xmlns="http://www.w3.org/2005/Atom" xml:base="https://example.test/">
+      <title>Show</title>
+      <link rel="{alt_rel}" href="show"/>
+      <entry><title>Episode</title><id>urn:episode</id>
+        <link rel="{enc_rel}" href="episode.mp3" type="audio/mpeg" length="42"/>
+      </entry>
+    </feed>""".encode()
+
+    data = parse_feed(xml, 10)
+
+    assert data["feed"]["link"] == "https://example.test/show"
+    assert data["items"][0]["link"] == ""
+    assert data["items"][0]["enclosure"] == {
+        "link": "https://example.test/episode.mp3",
+        "type": "audio/mpeg",
+        "length": "42",
+        "duration": "",
+    }
+
+
 def test_atom_skips_links_without_an_href():
     xml = b"""<feed xmlns="http://www.w3.org/2005/Atom" xml:base="https://example.test/">
       <title>Atom Show</title><link/><link href="show"/>
