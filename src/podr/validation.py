@@ -85,9 +85,14 @@ def feed_url(value: str | None) -> str:
         raise APIError("rss_url exceeds maximum length of 2048 characters")
     try:
         parts = urlsplit(value)
-    except ValueError:  # a malformed IPv6 host, such as "http://[oops/feed.xml"
+        port = parts.port
+    except ValueError:  # a malformed IPv6 host or invalid port
         raise APIError("rss_url must be an absolute http(s) URL") from None
-    if parts.scheme not in {"http", "https"} or not parts.hostname:
+    if (
+        parts.scheme not in {"http", "https"}
+        or not parts.hostname
+        or (port is not None and not 1 <= port <= 65535)
+    ):
         raise APIError("rss_url must be an absolute http(s) URL")
     return value
 

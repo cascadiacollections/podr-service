@@ -89,6 +89,10 @@ async def test_feed_is_cached(harness):
         {"rss_url": "ftp://x/feed"},
         {"rss_url": "/relative.xml"},
         {"rss_url": "http://[oops/feed.xml"},
+        {"rss_url": "https://example.com:0/feed.xml"},
+        {"rss_url": "https://example.com:65536/feed.xml"},
+        {"rss_url": "https://example.com:99999/feed.xml"},
+        {"rss_url": "https://example.com:abc/feed.xml"},
     ],
 )
 async def test_feed_rejects_bad_urls(harness, params):
