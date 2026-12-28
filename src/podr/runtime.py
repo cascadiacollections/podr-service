@@ -76,13 +76,17 @@ class Runtime:
             async with client.stream("GET", url, headers=request_headers) as response:
                 chunks = []
                 length = 0
+                tail = ""
                 async for chunk in response.aiter_text():
                     chunks.append(chunk)
                     length += len(chunk)
-                    if header_only and (
-                        _ITEM_START.search("".join(chunks[-2:])) or length >= 1_048_576
-                    ):
-                        break
+                    if header_only:
+                        # Keep the last 5 chars so "<item" split across 3+ small
+                        # chunks still matches _ITEM_START, matching CloudflareRuntime.
+                        window = tail + chunk
+                        if _ITEM_START.search(window) or length >= 1_048_576:
+                            break
+                        tail = window[-5:]
                 body = "".join(chunks)
                 if header_only:
                     body = rss_header(body)[:1_048_576]
