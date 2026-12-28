@@ -34,6 +34,23 @@ def pick(data, keys):
     return {key: data[key] for key in keys if key in data}
 
 
+def _find_closing_tag(text: str, tag: str, start: int) -> int:
+    """Find ``</tag>`` at or after ``start``, skipping any CDATA sections."""
+    close = f"</{tag}>"
+    pos = start
+    while True:
+        end = text.find(close, pos)
+        if end == -1:
+            return -1
+        cdata_start = text.find("<![CDATA[", pos)
+        if cdata_start == -1 or end < cdata_start:
+            return end
+        cdata_end = text.find("]]>", cdata_start + 9)
+        if cdata_end == -1:
+            return -1
+        pos = cdata_end + 3
+
+
 class Podcasts:
     def __init__(self, runtime: Runtime, circuit: CircuitBreaker | None = None):
         self.runtime = runtime
@@ -132,11 +149,12 @@ class Podcasts:
                 # find(), not a lazy regex: with no closing tag the regex
                 # rescanned to the end from every opening one.
                 start = channel.find(f"<{tag}>")
-                end = channel.find(f"</{tag}>", start) if start != -1 else -1
+                content_start = start + len(tag) + 2 if start != -1 else -1
+                end = _find_closing_tag(channel, tag, content_start) if start != -1 else -1
                 if end != -1:
                     # Feeds indent CDATA sections and may split them (e.g. to
                     # escape "]]>"); text outside CDATA is still XML-escaped.
-                    value = channel[start + len(tag) + 2 : end].strip()
+                    value = channel[content_start:end].strip()
                     parts: list[str] = []
                     pos = 0
                     while (cdata_start := value.find("<![CDATA[", pos)) != -1:

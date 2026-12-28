@@ -439,6 +439,19 @@ async def test_rss_description_with_unclosed_tags_is_linear(harness):
             "<description>Intro <![CDATA[a &amp; b]]> &amp; outro</description>",
             "Intro a &amp; b & outro",
         ),
+        (
+            "<description><![CDATA[Show notes with </description> literal]]></description>",
+            "Show notes with </description> literal",
+        ),
+        (
+            "<itunes:summary><![CDATA[Part 1 </itunes:summary>]]>"
+            " &amp; <![CDATA[Part 2]]></itunes:summary>",
+            "Part 1 </itunes:summary> & Part 2",
+        ),
+        (
+            "<description><![CDATA[Unclosed </description>",
+            None,
+        ),
     ],
 )
 async def test_rss_description_reads_the_text_not_the_markup(harness, channel, expected):
