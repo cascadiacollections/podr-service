@@ -287,11 +287,15 @@ def _xhtml_text(element: ET.Element) -> str:
     return _SPACE.sub(" ", "".join(parts)).strip()
 
 
+def _atom_type(element) -> str:
+    return (element.get("type") or "text").strip().lower()
+
+
 def _atom_text(element) -> str:
     """Read an Atom text construct, including text wrapped in an XHTML div."""
     if element is None:
         return ""
-    if element.get("type") == "xhtml":
+    if _atom_type(element) == "xhtml":
         return _xhtml_text(element)
     return (element.text or "").strip()
 
@@ -342,7 +346,7 @@ def _plain(value: str) -> str:
 
 def _atom_title(element) -> str:
     text = _atom_text(element)
-    if element is not None and element.get("type") == "html":
+    if element is not None and _atom_type(element) == "html":
         return _html_text(text)
     return text
 
@@ -352,8 +356,8 @@ def _atom_description(*elements) -> str:
         if text := _atom_text(element):
             # XML has already decoded the entities in plain text and XHTML.
             # Do not interpret their literal text as escaped HTML.
-            kind = element.get("type", "text")
-            media_type = kind.partition(";")[0].strip().lower()
+            kind = _atom_type(element)
+            media_type = kind.partition(";")[0].strip()
             if kind in ("text", "xhtml") or media_type == "text/plain":
                 return _SPACE.sub(" ", text).strip()[:DESCRIPTION_LIMIT]
             if description := _plain(text):
