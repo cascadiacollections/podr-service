@@ -876,16 +876,17 @@ def test_repeated_guids_get_suffixes_that_survive_new_episodes():
     assert after == ["new", *before]
 
 
-def test_atom_descriptions_respect_their_text_type():
-    xml = b"""<feed xmlns="http://www.w3.org/2005/Atom">
+@pytest.mark.parametrize("plain_type", ["text/plain", "text/plain; charset=utf-8", "Text/Plain"])
+def test_atom_descriptions_respect_their_text_type(plain_type):
+    xml = f"""<feed xmlns="http://www.w3.org/2005/Atom">
       <subtitle>Read  &lt;bonus&gt;  &amp;copy;</subtitle>
       <entry><id>text</id><summary type="text">Read &lt;bonus&gt; &amp;copy;</summary>
         <content>Not selected</content></entry>
       <entry><id>content</id><summary>  </summary>
-        <content type="text/plain">Read &lt;bonus&gt; &amp;copy;</content></entry>
+        <content type="{plain_type}">Read &lt;bonus&gt; &amp;copy;</content></entry>
       <entry><id>html</id>
         <summary type="html">Read &lt;b&gt;this&lt;/b&gt; &amp;copy;</summary></entry>
-    </feed>"""
+    </feed>""".encode()
 
     data = parse_feed(xml, 10)
 
