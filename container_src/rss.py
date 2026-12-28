@@ -76,7 +76,7 @@ _ZONE_OFFSET = re.compile(
     re.I,
 )
 _NUMERIC_OFFSET = re.compile(
-    r"(?:\s+|(?<=\d:\d{2}))([+-])([01]?[0-9]|2[0-3]):?([0-5][0-9])(?=\s|\(|$)"
+    r"(?:\s+|(?<=\d:\d{2}))([+-])([01]?[0-9]|2[0-3])(?::?([0-5][0-9]))?(?=\s|\(|$)"
 )
 _DATE_ONLY = re.compile(r"^(?:[A-Za-z]+\.?,?\s+)?(\d{1,2}\s+[A-Za-z]{3}\s+\d{2,4})$")
 _EXPAT_ENCODINGS = {"UTF-8", "UTF-16", "UTF-16BE", "UTF-16LE", "ISO-8859-1", "US-ASCII"}
@@ -389,7 +389,9 @@ def _rfc822(value: str) -> str:
     value = _ZONE_OFFSET.sub(
         lambda match: f" {match[1]}{int(match[2]):02d}{match[3] or '00'} ", value
     )
-    value = _NUMERIC_OFFSET.sub(lambda match: f" {match[1]}{int(match[2]):02d}{match[3]} ", value)
+    value = _NUMERIC_OFFSET.sub(
+        lambda match: f" {match[1]}{int(match[2]):02d}{match[3] or '00'} ", value
+    )
     if date_only := _DATE_ONLY.match(value):
         # email.utils only skips nonstandard weekdays when followed by a comma.
         value = date_only[1] + " 12:00:00 +0000"
