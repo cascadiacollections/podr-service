@@ -361,6 +361,18 @@ async def test_rss_description_with_unclosed_tags_is_linear(harness):
         ),
         ("<description>News &amp; Politics &#8212; daily</description>", "News & Politics — daily"),
         ("<description><![CDATA[Fish &amp; Chips]]></description>", "Fish &amp; Chips"),
+        (
+            "<description><![CDATA[foo]]]]><![CDATA[>bar]]></description>",
+            "foo]]>bar",
+        ),
+        (
+            "<description><![CDATA[Part 1]]> &amp; <![CDATA[Part 2]]></description>",
+            "Part 1 & Part 2",
+        ),
+        (
+            "<description>Intro <![CDATA[a &amp; b]]> &amp; outro</description>",
+            "Intro a &amp; b & outro",
+        ),
     ],
 )
 async def test_rss_description_reads_the_text_not_the_markup(harness, channel, expected):
