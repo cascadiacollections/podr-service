@@ -81,7 +81,11 @@ def http_url(url: str) -> httpx.URL | None:
     """``url`` parsed, if it is an absolute http(s) URL with a host."""
     try:
         target = httpx.URL(url)
-        valid = target.scheme in {"http", "https"} and bool(target.host)
+        valid = (
+            target.scheme in {"http", "https"}
+            and bool(target.host)
+            and (target.port is None or 1 <= target.port <= 65535)
+        )
     # UnicodeError: reading .host decodes punycode, and the idna package's
     # IDNAError for a label like "xn--a" escaped httpx as a 500.
     except (httpx.InvalidURL, UnicodeError):

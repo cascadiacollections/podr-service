@@ -65,7 +65,14 @@ async def test_feed_route_parses_and_reports_errors(monkeypatch):
             assert huge.status_code == 502
             assert "larger than 25 MB" in huge.json()["message"]
 
-            for bad in (None, "file:///etc/passwd", "http://"):
+            for bad in (
+                None,
+                "file:///etc/passwd",
+                "http://",
+                "https://example.com:0/feed.xml",
+                "https://example.com:65536/feed.xml",
+                "https://example.com:99999/feed.xml",
+            ):
                 params = {"url": bad} if bad else {}
                 assert (await client.get("/feed", params=params)).status_code == 400
 
