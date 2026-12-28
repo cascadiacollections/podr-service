@@ -204,6 +204,26 @@ def test_rss_uses_media_content_file_size_as_enclosure_length(grouped):
     }
 
 
+@pytest.mark.parametrize("grouped", [False, True])
+@pytest.mark.parametrize("itunes_duration, expected", [("", 123), ("01:02:03", "01:02:03")])
+def test_rss_uses_selected_media_content_duration_as_a_fallback(grouped, itunes_duration, expected):
+    content = (
+        '<media:content url="cover.jpg" type="image/jpeg" duration="999"/>'
+        '<media:content url="episode.mp3" type="audio/mpeg" duration="123"/>'
+    )
+    if grouped:
+        content = f"<media:group>{content}</media:group>"
+    xml = rss(
+        '<item xmlns:media="http://search.yahoo.com/mrss/">'
+        f"<itunes:duration>{itunes_duration}</itunes:duration>{content}</item>"
+    )
+
+    enclosure = parse_feed(xml, 10)["items"][0]["enclosure"]
+
+    assert enclosure["link"] == "episode.mp3"
+    assert enclosure["duration"] == expected
+
+
 def test_rss_does_not_treat_image_only_media_content_as_enclosure():
     xml = rss(
         '<item xmlns:media="http://search.yahoo.com/mrss/">'

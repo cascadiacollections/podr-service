@@ -493,8 +493,12 @@ def _rss_item(item, base: str) -> dict:
             source, audio = candidate, url
             break
     length = source.get("length", "") if source is not None else ""
-    if source is not None and source.tag == f"{MEDIA}content" and not length.strip():
-        length = source.get("fileSize", "").strip()
+    duration = _text(item, f"{ITUNES}duration")
+    if source is not None and source.tag == f"{MEDIA}content":
+        if not length.strip():
+            length = source.get("fileSize", "").strip()
+        if audio and not duration:
+            duration = source.get("duration", "")
     published, _ = _date(_text(item, "pubDate"))
     link = _url_text(item, "link", base)
     return {
@@ -511,7 +515,7 @@ def _rss_item(item, base: str) -> dict:
             "link": audio,
             "type": source.get("type", "") if source is not None else "",
             "length": length,
-            "duration": _duration(_text(item, f"{ITUNES}duration")),
+            "duration": _duration(duration),
         },
     }
 
