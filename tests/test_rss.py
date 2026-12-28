@@ -979,3 +979,28 @@ def test_atom_xhtml_text_constructs_are_read():
         ("Episode one", "Shownotes Read <bonus>"),
         ("Plain", "Text"),
     ]
+
+
+def test_atom_text_construct_types_match_case_insensitively():
+    div = '<div xmlns="http://www.w3.org/1999/xhtml">'
+    xml = (
+        '<feed xmlns="http://www.w3.org/2005/Atom">'
+        '<title type="HTML">The &lt;i&gt;Daily&lt;/i&gt; &amp;amp; Friends</title>'
+        f'<subtitle type="XHTML">{div}Show &lt;bonus&gt; &amp;copy;</div></subtitle>'
+        "<entry><id>upper-text</id>"
+        '<summary type="TEXT">Read &lt;bonus&gt; &amp;copy;</summary></entry>'
+        f'<entry><id>upper-xhtml</id><title type="XHTML">{div}Ep <b>one</b></div></title>'
+        f'<content type=" XHTML ">{div}Notes &lt;tag&gt; &amp;copy;</div></content></entry>'
+        '<entry><id>upper-html</id><title type=" HTML ">Ep &lt;b&gt;two&lt;/b&gt;</title></entry>'
+        "</feed>"
+    ).encode()
+
+    data = parse_feed(xml, 10)
+
+    assert data["feed"]["title"] == "The Daily & Friends"
+    assert data["feed"]["description"] == "Show <bonus> &copy;"
+    assert {i["guid"]: (i["title"], i["description"]) for i in data["items"]} == {
+        "upper-text": ("", "Read <bonus> &copy;"),
+        "upper-xhtml": ("Ep one", "Notes <tag> &copy;"),
+        "upper-html": ("Ep two", ""),
+    }
