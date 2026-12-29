@@ -60,7 +60,9 @@ _XHTML_BREAKS = {
 # [^<>], not [^>]: an unclosed "<" must not rescan to the end from every later
 # "<", which made a long run of them quadratic.
 _TAGS = re.compile(r"<[^<>]*>")
-_DECLARATION = re.compile(rb"^(\xef\xbb\xbf)?\s*<\?xml\b[^>]*?\bencoding\s*=\s*[\"']([^\"']*)[\"']")
+_DECLARATION = re.compile(
+    rb"^(\xef\xbb\xbf)?\s*<\?xml(?=\s)[^>]*?\sencoding\s*=\s*[\"']([^\"']*)[\"']"
+)
 _SPACE = re.compile(r"\s+")
 _MONTHS = {
     name[:3]: name
