@@ -77,6 +77,7 @@ _ZONE_OFFSET = re.compile(
     r"([+-])([01]?[0-9]|2[0-3])(?::?([0-5][0-9]))?(?=\s|\(|$)",
     re.I,
 )
+_UNSPACED_UTC = re.compile(r"(?<=\d:\d{2})(?:GMT|UTC|UT|Z)(?=\s|\(|$)", re.I)
 _NUMERIC_OFFSET = re.compile(
     r"(?:\s+|(?<=\d:\d{2}))([+-])([01]?[0-9]|2[0-3])(?::?([0-5][0-9]))?(?=\s|\(|$)"
 )
@@ -395,6 +396,7 @@ def _rfc822(value: str) -> str:
     value = _ZONE_OFFSET.sub(
         lambda match: f" {match[1]}{int(match[2]):02d}{match[3] or '00'} ", value
     )
+    value = _UNSPACED_UTC.sub(" +0000 ", value)
     value = _NUMERIC_OFFSET.sub(
         lambda match: f" {match[1]}{int(match[2]):02d}{match[3] or '00'} ", value
     )
