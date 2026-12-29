@@ -879,6 +879,13 @@ def test_unclosed_angle_brackets_in_a_description_strip_in_linear_time():
         ("Thu, 05 Dec 2024 10:00:00 PMGMT+02:00", "2024-12-05T20:00:00Z"),
         ("Thu, 05 Dec 2024 10:00PMZ", "2024-12-05T22:00:00Z"),
         ("Thu, 05 Dec 2024 10:00:00pmz", "2024-12-05T22:00:00Z"),
+        # Fractional seconds in RFC 822 dates must parse instead of sorting as undated.
+        ("Thu, 05 Dec 2024 10:00:00.123Z", "2024-12-05T10:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00.500 GMT", "2024-12-05T10:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00.123 +0200", "2024-12-05T08:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00.123+05:30", "2024-12-05T04:30:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00.999999 GMT+02:00", "2024-12-05T08:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00.5 PM EST", "2024-12-06T03:00:00Z"),
     ],
 )
 def test_common_rfc_822_variants_are_read(date, expected):

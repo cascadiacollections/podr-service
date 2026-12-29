@@ -71,6 +71,10 @@ _MONTHS = {
     ).split()
 }
 _MONTH_WORD = re.compile(r"\b[A-Za-z]{3,}\b\.?")
+_FRACTIONAL_SECONDS = re.compile(
+    r"(\b\d{1,2}:\d{2}:\d{2})\.\d+(?=(?:\s|\(|$|[+-])|(?:GMT|UTC|UT|Z)(?:\s|\(|$|[+-]))",
+    re.I,
+)
 _TWELVE_HOUR = re.compile(
     r"\b(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp])\.?[Mm]\.?"
     r"(?=(?:\s|\(|$|[+-])|(?:GMT|UTC|UT|Z)(?:\s|\(|$|[+-]))",
@@ -396,6 +400,7 @@ def _rfc822(value: str) -> str:
     UTC, the same calendar day in nearly every zone the client shows it in.
     """
     value = _MONTH_WORD.sub(_month_abbreviation, value)
+    value = _FRACTIONAL_SECONDS.sub(r"\1", value)
     value = _TWELVE_HOUR.sub(_twenty_four_hour, value)
     value = _ZONE_OFFSET.sub(
         lambda match: f" {match[1]}{int(match[2]):02d}{match[3] or '00'} ", value
