@@ -298,11 +298,21 @@ def _atom_type(element) -> str:
     return (element.get("type") or "text").strip().lower()
 
 
+def _is_atom_xhtml(element) -> bool:
+    kind = _atom_type(element)
+    if kind == "xhtml":
+        return True
+    return (
+        element.tag == f"{ATOM}content"
+        and kind.partition(";")[0].strip() == "application/xhtml+xml"
+    )
+
+
 def _atom_text(element) -> str:
-    """Read an Atom text construct, including text wrapped in an XHTML div."""
+    """Read an Atom text construct, including inline XHTML content."""
     if element is None:
         return ""
-    if _atom_type(element) == "xhtml":
+    if _is_atom_xhtml(element):
         return _xhtml_text(element)
     return (element.text or "").strip()
 
@@ -365,7 +375,7 @@ def _atom_description(*elements) -> str:
             # Do not interpret their literal text as escaped HTML.
             kind = _atom_type(element)
             media_type = kind.partition(";")[0].strip()
-            if kind in ("text", "xhtml") or media_type == "text/plain":
+            if _is_atom_xhtml(element) or kind == "text" or media_type == "text/plain":
                 return _SPACE.sub(" ", text).strip()[:DESCRIPTION_LIMIT]
             if description := _plain(text):
                 return description

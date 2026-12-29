@@ -1101,3 +1101,24 @@ def test_atom_text_construct_types_match_case_insensitively():
         "upper-xhtml": ("Ep one", "Notes <tag> &copy;"),
         "upper-html": ("Ep two", ""),
     }
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    ["application/xhtml+xml", "application/xhtml+xml; charset=utf-8", "APPLICATION/XHTML+XML"],
+)
+def test_atom_content_xhtml_media_type_is_read(content_type):
+    div = '<div xmlns="http://www.w3.org/1999/xhtml">'
+    xml = (
+        '<feed xmlns="http://www.w3.org/2005/Atom">'
+        "<entry><id>xhtml-mime</id><summary>  </summary>"
+        f'<content type="{content_type}">{div}<p>Show</p><p>Read &lt;bonus&gt; &amp;copy;</p>'
+        "</div></content></entry>"
+        f'<entry><id>src-only</id><content type="{content_type}" src="https://example.test/n"/>'
+        "</entry>"
+        "</feed>"
+    ).encode()
+
+    items = {i["guid"]: i["description"] for i in parse_feed(xml, 10)["items"]}
+
+    assert items == {"xhtml-mime": "Show Read <bonus> &copy;", "src-only": ""}
