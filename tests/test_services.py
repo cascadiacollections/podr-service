@@ -469,6 +469,11 @@ async def test_rss_description_with_unclosed_tags_is_linear(harness):
             "Keep <!-- literal --> comment",
         ),
         (
+            "<?meta <description>Draft</description>?>"
+            "<description>Show <?editor note?>notes</description>",
+            "Show notes",
+        ),
+        (
             "<image><description>Logo</description></image>"
             "<description>Real channel summary</description>",
             "Real channel summary",
