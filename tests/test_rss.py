@@ -844,6 +844,13 @@ def test_unclosed_angle_brackets_in_a_description_strip_in_linear_time():
         ("Thu, 05 Dec 2024 10:00:00GMT+02:00", "2024-12-05T08:00:00Z"),
         ("Thu, 05 Dec 2024 10:00:00 PM GMT+02:00", "2024-12-05T20:00:00Z"),
         ("Thu, 05 Dec 2024 10:00:00 +05:30 (GMT+05:30)", "2024-12-05T04:30:00Z"),
+        # UT-prefixed numeric offsets (RFC 2822) must not drop the offset as UTC.
+        ("Thu, 05 Dec 2024 10:00:00 UT+02:00", "2024-12-05T08:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 UT-0500", "2024-12-05T15:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 UT +05:30", "2024-12-05T04:30:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 UT-5", "2024-12-05T15:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 ut+02:00(CEST)", "2024-12-05T08:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00UT+02:00", "2024-12-05T08:00:00Z"),
         # Hour-only numeric offsets must not be misread as minutes or dropped before a comment.
         ("Thu, 05 Dec 2024 10:00:00 +05", "2024-12-05T05:00:00Z"),
         ("Thu, 05 Dec 2024 10:00:00 -05", "2024-12-05T15:00:00Z"),
