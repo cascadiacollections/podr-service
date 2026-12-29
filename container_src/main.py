@@ -48,13 +48,10 @@ FEED_DEADLINE = 40
 # indefinitely.
 PROXY_DEADLINE = 35
 BLOCKED_MESSAGE = "URL is not allowed"
-# HTTP Cache-Control directive: token [= (quoted-string | token)].
+# HTTP Cache-Control directive name (RFC 9110 §5.6.2 / §5.6.4).
 # [0-9]{1,10}: \d also matches other scripts' digits, and int() refuses more
 # than 4300 of them.
-_CACHE_DIRECTIVE = re.compile(
-    r'(?:^|,)\s*([a-z0-9-]+)(?:\s*=\s*(?:"([^"]*)"|([^",\s]*)))?\s*(?=,|$)',
-    re.I,
-)
+_DIRECTIVE_NAME = re.compile(r"[a-z0-9-]+", re.I)
 _DELTA_SECONDS = re.compile(r"[0-9]{1,10}")
 _CHARSET = re.compile(r";\s*charset\s*=\s*\"?([^\s;\"]+)", re.I)
 
@@ -204,6 +201,79 @@ def content_charset(content_type: str) -> str | None:
     return found[1] if found else None
 
 
+def _iter_cache_directives(cache_control: str):
+    """Yield ``(name, value)`` pairs from a Cache-Control header (RFC 9110 §5.6.4).
+
+    Quoted strings honor ``\\.`` escapes so commas and quotes inside extension
+    or field-name parameters cannot split or inject directives.
+    """
+    pos = 0
+    length = len(cache_control)
+    while pos < length:
+        while pos < length and (cache_control[pos].isspace() or cache_control[pos] == ","):
+            pos += 1
+        if pos >= length:
+            break
+        match = _DIRECTIVE_NAME.match(cache_control, pos)
+        if not match:
+            next_comma = cache_control.find(",", pos)
+            if next_comma == -1:
+                break
+            pos = next_comma + 1
+            continue
+        name = match[0].lower()
+        pos = match.end()
+        while pos < length and cache_control[pos] in " \t":
+            pos += 1
+        if pos >= length or cache_control[pos] == ",":
+            yield name, None
+            pos += 1
+            continue
+        if cache_control[pos] != "=":
+            next_comma = cache_control.find(",", pos)
+            if next_comma == -1:
+                break
+            pos = next_comma + 1
+            continue
+        pos += 1
+        while pos < length and cache_control[pos] in " \t":
+            pos += 1
+        if pos < length and cache_control[pos] == '"':
+            pos += 1
+            chars: list[str] = []
+            closed = False
+            while pos < length:
+                ch = cache_control[pos]
+                if ch == "\\" and pos + 1 < length:
+                    chars.append(cache_control[pos + 1])
+                    pos += 2
+                    continue
+                if ch == '"':
+                    closed = True
+                    pos += 1
+                    break
+                chars.append(ch)
+                pos += 1
+            if not closed:
+                break
+            value: str | None = "".join(chars)
+        else:
+            start = pos
+            while pos < length and cache_control[pos] not in ', \t"':
+                pos += 1
+            value = cache_control[start:pos] or None
+        while pos < length and cache_control[pos] in " \t":
+            pos += 1
+        if pos < length and cache_control[pos] != ",":
+            next_comma = cache_control.find(",", pos)
+            if next_comma == -1:
+                break
+            pos = next_comma + 1
+            continue
+        yield name, value
+        pos += 1
+
+
 def upstream_max_age(cache_control: str) -> int | None:
     """The feed host's freshness lifetime: s-maxage (we are a shared cache), else max-age.
 
@@ -211,14 +281,11 @@ def upstream_max_age(cache_control: str) -> int | None:
     must not extend its freshness lifetime from ``max-age`` or ``s-maxage``.
     """
     found: dict[str, int] = {}
-    for match in _CACHE_DIRECTIVE.finditer(cache_control):
-        name = match[1].lower()
-        quoted, unquoted = match[2], match[3]
-        has_value = quoted is not None or unquoted is not None
+    for name, value in _iter_cache_directives(cache_control):
+        has_value = value is not None
         if name == "no-store" or (name in {"no-cache", "private"} and not has_value):
             return None
-        if name in {"s-maxage", "max-age"} and has_value:
-            value = quoted if quoted is not None else unquoted
+        if name in {"s-maxage", "max-age"} and value is not None:
             if _DELTA_SECONDS.fullmatch(value):
                 found[name] = int(value)
     return found.get("s-maxage", found.get("max-age"))
