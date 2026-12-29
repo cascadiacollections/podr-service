@@ -4,7 +4,6 @@ import asyncio
 import codecs
 import json
 import logging
-import re
 import time
 from collections.abc import Awaitable
 from dataclasses import dataclass, field
@@ -16,15 +15,86 @@ import httpx
 from podr.config import UPSTREAM_HEADERS
 
 logger = logging.getLogger("podr")
-_ITEM_START = re.compile(r"<item(?=[\s>/])", re.I)
+_ITEM_MARKER = "<item"
+_XML_SECTIONS = (
+    ("<![CDATA[", "]]>"),
+    ("<!--", "-->"),
+    ("<?", "?>"),
+)
+_ITEM_PREFIXES = (_ITEM_MARKER, *(opener for opener, _ in _XML_SECTIONS))
+_MAX_PREFIX_LEN = max(len(prefix) for prefix in _ITEM_PREFIXES)
 # The container's /feed route reports the feed host's validators and lifetime in
 # these (container_src/main.py); container_get keeps them, lowercased.
 UPSTREAM_META = ("x-upstream-etag", "x-upstream-last-modified", "x-upstream-max-age")
 
 
+def _scan_rss_item(
+    text: str, pos: int = 0, section_end: str | None = None, *, final: bool = True
+) -> tuple[int | None, int, str | None]:
+    """Find the first ``<item`` start tag outside CDATA, comments, and PIs.
+
+    Returns ``(item_index, next_pos, section_end)``. When ``final`` is False,
+    callers pass ``next_pos`` and ``section_end`` back after appending more text.
+    """
+    length = len(text)
+    while pos < length:
+        if section_end is not None:
+            end = text.find(section_end, pos)
+            if end == -1:
+                if not final:
+                    keep = max(0, length - (len(section_end) - 1))
+                    return None, max(pos, keep), section_end
+                return None, length, section_end
+            pos = end + len(section_end)
+            section_end = None
+            continue
+        lt = text.find("<", pos)
+        if lt == -1:
+            return None, length, None
+        rem = length - lt
+        if not final and rem < _MAX_PREFIX_LEN:
+            tail = text[lt:]
+            tail_lower = tail.lower()
+            if any(
+                prefix.startswith(tail_lower if prefix == _ITEM_MARKER else tail)
+                for prefix in _ITEM_PREFIXES
+                if rem < len(prefix)
+            ):
+                return None, lt, None
+        if rem > 1 and text[lt + 1] not in "!?iI":
+            pos = lt + 1
+            continue
+        matched_section = False
+        for opener, closer in _XML_SECTIONS:
+            if text.startswith(opener, lt):
+                end = text.find(closer, lt + len(opener))
+                if end == -1:
+                    if not final:
+                        keep = max(lt + len(opener), length - (len(closer) - 1))
+                        return None, keep, closer
+                    return None, length, closer
+                pos = end + len(closer)
+                matched_section = True
+                break
+        if matched_section:
+            continue
+        if rem >= len(_ITEM_MARKER) and text[lt : lt + len(_ITEM_MARKER)].lower() == _ITEM_MARKER:
+            after = lt + len(_ITEM_MARKER)
+            if after >= length:
+                if not final:
+                    return None, lt, None
+                pos = lt + 1
+                continue
+            if text[after].isspace() or text[after] in ">/":
+                return lt, lt, None
+        pos = lt + 1
+    return None, length, section_end
+
+
 def rss_header(body: str) -> str:
     """Return the RSS text before the first ``<item>`` element, including attributed tags."""
-    return _ITEM_START.split(body, 1)[0]
+    item_at, _, _ = _scan_rss_item(body, final=True)
+    return body[:item_at] if item_at is not None else body
 
 
 @dataclass
@@ -75,21 +145,24 @@ class Runtime:
         async def consume(client):
             async with client.stream("GET", url, headers=request_headers) as response:
                 chunks = []
-                length = 0
-                tail = ""
+                body = ""
+                scan_pos = 0
+                section_end: str | None = None
+                item_at: int | None = None
                 async for chunk in response.aiter_text():
-                    chunks.append(chunk)
-                    length += len(chunk)
                     if header_only:
-                        # Keep the last 5 chars so "<item" split across 3+ small
-                        # chunks still matches _ITEM_START, matching CloudflareRuntime.
-                        window = tail + chunk
-                        if _ITEM_START.search(window) or length >= 1_048_576:
+                        body += chunk
+                        item_at, scan_pos, section_end = _scan_rss_item(
+                            body, scan_pos, section_end, final=False
+                        )
+                        if item_at is not None or len(body) >= 1_048_576:
                             break
-                        tail = window[-5:]
-                body = "".join(chunks)
+                    else:
+                        chunks.append(chunk)
                 if header_only:
-                    body = rss_header(body)[:1_048_576]
+                    body = (body[:item_at] if item_at is not None else body)[:1_048_576]
+                else:
+                    body = "".join(chunks)
                 return FetchResult(
                     body,
                     response.status_code,
@@ -238,20 +311,28 @@ class CloudflareRuntime(Runtime):
             reader = response.body.getReader()
             decoder = codecs.getincrementaldecoder("utf-8")("replace")
             body = ""
+            scan_pos = 0
+            section_end: str | None = None
+            item_at: int | None = None
             try:
                 while len(body) < 1_048_576:
                     chunk = await reader.read()
                     if chunk.done:
                         body += decoder.decode(b"", final=True)
+                        item_at, scan_pos, section_end = _scan_rss_item(
+                            body, scan_pos, section_end, final=True
+                        )
                         break
                     decoded = decoder.decode(bytes(chunk.value.to_py()))
-                    start = max(0, len(body) - 5)
                     body += decoded
-                    if _ITEM_START.search(body, start):
+                    item_at, scan_pos, section_end = _scan_rss_item(
+                        body, scan_pos, section_end, final=False
+                    )
+                    if item_at is not None:
                         break
             finally:
                 await reader.cancel()
-            body = rss_header(body)[:1_048_576]
+            body = (body[:item_at] if item_at is not None else body)[:1_048_576]
         else:
             body = await response.text()
         return FetchResult(

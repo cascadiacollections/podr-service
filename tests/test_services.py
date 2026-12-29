@@ -406,6 +406,71 @@ async def test_rss_description_ignores_attributed_and_uppercase_item_tags(harnes
     assert await harness.service.rss_description("https://feed.test/rss") == expected
 
 
+@pytest.mark.parametrize(
+    ("chunks", "expected"),
+    [
+        (
+            [
+                b"<rss><channel><description><![CDATA[About <item> tags",
+                b" in RSS]]></description><item>",
+            ],
+            "About <item> tags in RSS",
+        ),
+        (
+            [
+                b"<rss><channel><!-- Add each <it",
+                b"em> below --><description>Real show summary</description>",
+                b"<item>",
+            ],
+            "Real show summary",
+        ),
+        (
+            [
+                b'<rss><channel><?xml-stylesheet title="<item>"?>',
+                b"<description>PI safe</description><item>",
+            ],
+            "PI safe",
+        ),
+        (
+            [
+                b"<rss><channel><image><title><![CDATA[<ITEM id='1'> logo",
+                b"]]></title></image><itunes:summary>After image</itunes:summary>",
+                b"<item>",
+            ],
+            "After image",
+        ),
+        (
+            # CDATA opener and closer split across chunks.
+            [
+                b"<rss><channel><description><!",
+                b"[CDAT",
+                b"A[Keep <item> text]",
+                b"]></description><item>",
+            ],
+            "Keep <item> text",
+        ),
+        (
+            # "<!-->" must not close the comment before the real "-->".
+            [
+                b"<rss><channel><!--",
+                b"> <item> still comment -->",
+                b"<description>After comment</description><item>",
+            ],
+            "After comment",
+        ),
+    ],
+)
+async def test_rss_header_ignores_item_tags_in_xml_sections(harness, chunks, expected):
+    class Feed(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for chunk in chunks:
+                yield chunk
+            raise AssertionError("Episode payload must not be consumed")
+
+    harness.upstream.return_value = httpx.Response(200, stream=Feed())
+    assert await harness.service.rss_description("https://feed.test/rss") == expected
+
+
 async def test_rss_description_with_unclosed_tags_is_linear(harness):
     body = (
         "<rss><channel>"
