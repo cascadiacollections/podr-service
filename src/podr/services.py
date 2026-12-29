@@ -34,21 +34,63 @@ def pick(data, keys):
     return {key: data[key] for key in keys if key in data}
 
 
-def _find_closing_tag(text: str, tag: str, start: int) -> int:
-    """Find ``</tag>`` at or after ``start``, skipping any CDATA sections."""
-    close = f"</{tag}>"
+def _skip_cdata_or_comment(text: str, pos: int) -> int | None:
+    """If ``pos`` starts CDATA or a comment, return the index past it, or -1 if unclosed."""
+    if text.startswith("<![CDATA[", pos):
+        end = text.find("]]>", pos + 9)
+        return -1 if end == -1 else end + 3
+    if text.startswith("<!--", pos):
+        end = text.find("-->", pos + 4)
+        return -1 if end == -1 else end + 3
+    return None
+
+
+def _find_tag(text: str, token: str, start: int = 0) -> int:
+    """Find ``token`` at or after ``start``, skipping CDATA sections and XML comments."""
     pos = start
-    while True:
-        end = text.find(close, pos)
-        if end == -1:
+    while pos < len(text):
+        lt = text.find("<", pos)
+        if lt == -1:
             return -1
-        cdata_start = text.find("<![CDATA[", pos)
-        if cdata_start == -1 or end < cdata_start:
-            return end
-        cdata_end = text.find("]]>", cdata_start + 9)
-        if cdata_end == -1:
-            return -1
-        pos = cdata_end + 3
+        if text.startswith(token, lt):
+            return lt
+        skipped = _skip_cdata_or_comment(text, lt)
+        if skipped is not None:
+            if skipped == -1:
+                return -1
+            pos = skipped
+        else:
+            pos = lt + 1
+    return -1
+
+
+def _extract_text(value: str) -> str:
+    """Unescape XML text while preserving CDATA verbatim and stripping XML comments."""
+    parts: list[str] = []
+    pos = 0
+    while pos < len(value):
+        lt = value.find("<", pos)
+        if lt == -1:
+            parts.append(html.unescape(value[pos:]))
+            break
+        if value.startswith("<![CDATA[", lt):
+            cdata_end = value.find("]]>", lt + 9)
+            if cdata_end == -1:
+                parts.append(html.unescape(value[pos:lt]))
+                break
+            parts.append(html.unescape(value[pos:lt]))
+            parts.append(value[lt + 9 : cdata_end])
+            pos = cdata_end + 3
+        elif value.startswith("<!--", lt):
+            comment_end = value.find("-->", lt + 4)
+            parts.append(html.unescape(value[pos:lt]))
+            if comment_end == -1:
+                break
+            pos = comment_end + 3
+        else:
+            parts.append(html.unescape(value[pos : lt + 1]))
+            pos = lt + 1
+    return "".join(parts)
 
 
 class Podcasts:
@@ -146,26 +188,16 @@ class Podcasts:
             response, _ = await self.upstream.get(url, TTL_DETAIL, header_only=True, breaker=False)
             channel = rss_header(response.body)
             for tag in ("itunes:summary", "description"):
-                # find(), not a lazy regex: with no closing tag the regex
-                # rescanned to the end from every opening one.
-                start = channel.find(f"<{tag}>")
-                content_start = start + len(tag) + 2 if start != -1 else -1
-                end = _find_closing_tag(channel, tag, content_start) if start != -1 else -1
+                # Linear scan instead of a lazy regex: with no closing tag a
+                # regex rescanned to the end from every opening one.
+                opening = f"<{tag}>"
+                start = _find_tag(channel, opening)
+                content_start = start + len(opening) if start != -1 else -1
+                end = _find_tag(channel, f"</{tag}>", content_start) if start != -1 else -1
                 if end != -1:
                     # Feeds indent CDATA sections and may split them (e.g. to
                     # escape "]]>"); text outside CDATA is still XML-escaped.
-                    value = channel[content_start:end].strip()
-                    parts: list[str] = []
-                    pos = 0
-                    while (cdata_start := value.find("<![CDATA[", pos)) != -1:
-                        cdata_end = value.find("]]>", cdata_start + 9)
-                        if cdata_end == -1:
-                            break
-                        parts.append(html.unescape(value[pos:cdata_start]))
-                        parts.append(value[cdata_start + 9 : cdata_end])
-                        pos = cdata_end + 3
-                    parts.append(html.unescape(value[pos:]))
-                    value = "".join(parts)
+                    value = _extract_text(channel[content_start:end].strip())
                     if value.strip():
                         return value.strip()[:500]
         except Exception:

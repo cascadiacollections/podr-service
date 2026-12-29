@@ -452,6 +452,22 @@ async def test_rss_description_with_unclosed_tags_is_linear(harness):
             "<description><![CDATA[Unclosed </description>",
             None,
         ),
+        (
+            "<!-- <description>Commented out</description> --><description>Real show</description>",
+            "Real show",
+        ),
+        (
+            "<description><!-- <![CDATA[ -->Inside</description>",
+            "Inside",
+        ),
+        (
+            "<description>Start <!-- </description> -->end</description>",
+            "Start end",
+        ),
+        (
+            "<description><![CDATA[Keep <!-- literal --> comment]]></description>",
+            "Keep <!-- literal --> comment",
+        ),
     ],
 )
 async def test_rss_description_reads_the_text_not_the_markup(harness, channel, expected):
