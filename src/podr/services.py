@@ -45,23 +45,119 @@ def _skip_cdata_or_comment(text: str, pos: int) -> int | None:
     return None
 
 
-def _find_tag(text: str, token: str, start: int = 0) -> int:
-    """Find ``token`` at or after ``start``, skipping CDATA sections and XML comments."""
+_XML_SPACE = " \t\r\n"
+_SKIP_CHANNEL_CHILDREN = ("image", "textInput")
+
+
+def _skip_tag_end(text: str, pos: int) -> tuple[int, bool] | None:
+    """Given ``pos`` right after a tag name, return ``(after_gt, self_closing)``.
+
+    Returns ``None`` when the next character continues the tag name (not a match),
+    or ``(-1, False)`` when EOF is reached before the closing ``>``.
+    """
+    length = len(text)
+    if pos >= length:
+        return -1, False
+    ch = text[pos]
+    if ch == ">":
+        return pos + 1, False
+    if ch not in _XML_SPACE and ch != "/":
+        return None
+    quote: str | None = None
+    i = pos
+    while i < length:
+        c = text[i]
+        if quote:
+            if c == quote:
+                quote = None
+        elif c in ('"', "'"):
+            quote = c
+        elif c == ">":
+            j = i - 1
+            while j >= pos and text[j] in _XML_SPACE:
+                j -= 1
+            return i + 1, j >= pos and text[j] == "/"
+        i += 1
+    return -1, False
+
+
+def _find_closing_tag(text: str, tag: str, start: int) -> tuple[int, int] | None:
+    """Find ``</tag>`` (allowing XML whitespace before ``>``), skipping CDATA and comments."""
+    token = f"</{tag}"
     pos = start
-    while pos < len(text):
+    length = len(text)
+    while pos < length:
         lt = text.find("<", pos)
         if lt == -1:
-            return -1
+            return None
         if text.startswith(token, lt):
-            return lt
+            end = lt + len(token)
+            while end < length and text[end] in _XML_SPACE:
+                end += 1
+            if end < length and text[end] == ">":
+                return lt, end + 1
+            pos = lt + 1
+            continue
         skipped = _skip_cdata_or_comment(text, lt)
         if skipped is not None:
             if skipped == -1:
-                return -1
+                return None
             pos = skipped
         else:
             pos = lt + 1
-    return -1
+    return None
+
+
+def _find_channel_tag_content(text: str, tag: str) -> str | None:
+    """Find the first channel ``<tag>...</tag>`` content, skipping ``<image>``/``<textInput>``."""
+    token = f"<{tag}"
+    pos = 0
+    length = len(text)
+    while pos < length:
+        lt = text.find("<", pos)
+        if lt == -1:
+            return None
+        skipped = _skip_cdata_or_comment(text, lt)
+        if skipped is not None:
+            if skipped == -1:
+                return None
+            pos = skipped
+            continue
+        skip_matched = False
+        for child in _SKIP_CHANNEL_CHILDREN:
+            child_token = f"<{child}"
+            if text.startswith(child_token, lt):
+                parsed = _skip_tag_end(text, lt + len(child_token))
+                if parsed is not None:
+                    after_open, self_closing = parsed
+                    if after_open == -1:
+                        return None
+                    if self_closing:
+                        pos = after_open
+                    else:
+                        closed = _find_closing_tag(text, child, after_open)
+                        if closed is None:
+                            return None
+                        pos = closed[1]
+                    skip_matched = True
+                    break
+        if skip_matched:
+            continue
+        if text.startswith(token, lt):
+            parsed = _skip_tag_end(text, lt + len(token))
+            if parsed is not None:
+                after_open, self_closing = parsed
+                if after_open == -1:
+                    return None
+                if self_closing:
+                    pos = after_open
+                    continue
+                closed = _find_closing_tag(text, tag, after_open)
+                if closed is None:
+                    return None
+                return text[after_open : closed[0]]
+        pos = lt + 1
+    return None
 
 
 def _extract_text(value: str) -> str:
@@ -190,14 +286,11 @@ class Podcasts:
             for tag in ("itunes:summary", "description"):
                 # Linear scan instead of a lazy regex: with no closing tag a
                 # regex rescanned to the end from every opening one.
-                opening = f"<{tag}>"
-                start = _find_tag(channel, opening)
-                content_start = start + len(opening) if start != -1 else -1
-                end = _find_tag(channel, f"</{tag}>", content_start) if start != -1 else -1
-                if end != -1:
+                content = _find_channel_tag_content(channel, tag)
+                if content is not None:
                     # Feeds indent CDATA sections and may split them (e.g. to
                     # escape "]]>"); text outside CDATA is still XML-escaped.
-                    value = _extract_text(channel[content_start:end].strip())
+                    value = _extract_text(content.strip())
                     if value.strip():
                         return value.strip()[:500]
         except Exception:

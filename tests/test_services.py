@@ -468,6 +468,32 @@ async def test_rss_description_with_unclosed_tags_is_linear(harness):
             "<description><![CDATA[Keep <!-- literal --> comment]]></description>",
             "Keep <!-- literal --> comment",
         ),
+        (
+            "<image><description>Logo</description></image>"
+            "<description>Real channel summary</description>",
+            "Real channel summary",
+        ),
+        (
+            "<image><description>Logo</description></image>",
+            None,
+        ),
+        (
+            "<textInput><description>Search box</description></textInput>"
+            "<description>Show notes</description>",
+            "Show notes",
+        ),
+        (
+            '<itunes:summary xml:lang="en">Attributed summary</itunes:summary>',
+            "Attributed summary",
+        ),
+        (
+            '<description data-note="a>b">Quoted attr</description >',
+            "Quoted attr",
+        ),
+        (
+            "<description/><description>After self-closing</description>",
+            "After self-closing",
+        ),
     ],
 )
 async def test_rss_description_reads_the_text_not_the_markup(harness, channel, expected):
