@@ -211,3 +211,50 @@ async def test_scheduled_entrypoint(entry, monkeypatch):
     # The positional arguments the Workers runtime passes to a cron handler.
     await worker.scheduled(SimpleNamespace(cron="0 2 * * *", scheduledTime=0), env, ctx)
     service.warm.assert_awaited_once()
+
+
+async def test_cloudflare_fetch_header_only_ignores_item_tags_in_xml_sections(workers_stub):
+    chunks = iter(
+        [
+            SimpleNamespace(
+                done=False,
+                value=SimpleNamespace(
+                    to_py=lambda: b"<rss><channel><!-- <item> --><description><![CDATA[About <item>"
+                ),
+            ),
+            SimpleNamespace(
+                done=False,
+                value=SimpleNamespace(
+                    to_py=lambda: b" tags]]></description><item><title>Ep 1</title></item>"
+                ),
+            ),
+            SimpleNamespace(done=True),
+        ]
+    )
+
+    class Reader:
+        cancelled = False
+
+        async def read(self):
+            return next(chunks)
+
+        async def cancel(self):
+            self.cancelled = True
+
+    reader = Reader()
+    response = SimpleNamespace(
+        body=SimpleNamespace(getReader=lambda: reader),
+        status=200,
+        status_text="OK",
+        headers={},
+    )
+    workers_stub.fetch.return_value = response
+    runtime = CloudflareRuntime(SimpleNamespace(), None)
+
+    result = await runtime.fetch("https://feed.test/rss", proxy=False, header_only=True)
+
+    assert result.body == (
+        "<rss><channel><!-- <item> --><description><![CDATA[About <item> tags]]></description>"
+    )
+    assert reader.cancelled is True
+    assert next(chunks).done is True
