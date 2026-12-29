@@ -210,6 +210,24 @@ def test_upstream_max_age_allows_field_specific_no_cache_and_private():
     assert upstream_max_age('private="Set-Cookie", s-maxage=1200, max-age=3600') == 1200
 
 
+@pytest.mark.parametrize(
+    ("cache_control", "expected"),
+    [
+        # Escaped quotes must not close a quoted-string parameter early.
+        (r'foo="a\", max-age=3600, bar=\"b"', None),
+        (r'foo="a\", no-store, bar=\"b", max-age=3600', 3600),
+        (r'foo="bar\", max-age=3600', None),
+        # An escaped backslash before the closing quote still ends the string.
+        (r'foo="a\\", no-store, max-age=3600', None),
+        (r'no-cache="Set-Cookie\", X-Bar", max-age=3600', 3600),
+    ],
+)
+def test_upstream_max_age_handles_escaped_quotes_in_quoted_strings(cache_control, expected):
+    from container_src.main import upstream_max_age
+
+    assert upstream_max_age(cache_control) == expected
+
+
 def test_upstream_validators_keep_their_bytes():
     from container_src.main import upstream_headers
 
