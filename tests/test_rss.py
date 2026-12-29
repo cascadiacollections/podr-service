@@ -703,6 +703,24 @@ def test_an_unknown_encoding_is_a_feed_error():
         parse_feed(b'<?xml version="1.0" encoding="UTFi8"?><rss><channel/></rss>', 10)
 
 
+@pytest.mark.parametrize(
+    "prolog",
+    [
+        b'<?xml-stylesheet type="text/xsl" href="feed.xsl" encoding="fake"?>',
+        b'<?xml-stylesheet type="text/xsl" encoding="Shift_JIS" href="feed.xsl"?>',
+        b'\xef\xbb\xbf<?xml-stylesheet type="text/xsl" encoding="fake"?>',
+        b'<?xml version="1.0" x-encoding="fake"?>',
+    ],
+)
+def test_xml_processing_instructions_are_not_treated_as_xml_declarations(prolog):
+    from container_src.rss import _DECLARATION
+
+    assert _DECLARATION.match(prolog) is None
+    if not prolog.startswith(b'<?xml version="1.0"'):
+        xml = prolog + "<rss><channel><title>Café Show</title></channel></rss>".encode()
+        assert parse_feed(xml, 10)["feed"]["title"] == "Café Show"
+
+
 # Python codecs that aren't character sets: the bytes-to-bytes ones raised
 # LookupError and "undefined" UnicodeError, both 500s, and the rest decoded.
 @pytest.mark.parametrize(
