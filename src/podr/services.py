@@ -34,11 +34,14 @@ def pick(data, keys):
     return {key: data[key] for key in keys if key in data}
 
 
-def _skip_cdata_or_comment(text: str, pos: int) -> int | None:
-    """If ``pos`` starts CDATA or a comment, return the index past it, or -1 if unclosed."""
+def _skip_xml_section(text: str, pos: int) -> int | None:
+    """Skip CDATA, comments and processing instructions, returning -1 if unclosed."""
     if text.startswith("<![CDATA[", pos):
         end = text.find("]]>", pos + 9)
         return -1 if end == -1 else end + 3
+    if text.startswith("<?", pos):
+        end = text.find("?>", pos + 2)
+        return -1 if end == -1 else end + 2
     if text.startswith("<!--", pos):
         end = text.find("-->", pos + 4)
         return -1 if end == -1 else end + 3
@@ -98,7 +101,7 @@ def _find_closing_tag(text: str, tag: str, start: int) -> tuple[int, int] | None
                 return lt, end + 1
             pos = lt + 1
             continue
-        skipped = _skip_cdata_or_comment(text, lt)
+        skipped = _skip_xml_section(text, lt)
         if skipped is not None:
             if skipped == -1:
                 return None
@@ -117,7 +120,7 @@ def _find_channel_tag_content(text: str, tag: str) -> str | None:
         lt = text.find("<", pos)
         if lt == -1:
             return None
-        skipped = _skip_cdata_or_comment(text, lt)
+        skipped = _skip_xml_section(text, lt)
         if skipped is not None:
             if skipped == -1:
                 return None
@@ -161,7 +164,7 @@ def _find_channel_tag_content(text: str, tag: str) -> str | None:
 
 
 def _extract_text(value: str) -> str:
-    """Unescape XML text while preserving CDATA verbatim and stripping XML comments."""
+    """Preserve CDATA, omit comments and processing instructions, and unescape other text."""
     parts: list[str] = []
     pos = 0
     while pos < len(value):
@@ -169,20 +172,14 @@ def _extract_text(value: str) -> str:
         if lt == -1:
             parts.append(html.unescape(value[pos:]))
             break
-        if value.startswith("<![CDATA[", lt):
-            cdata_end = value.find("]]>", lt + 9)
-            if cdata_end == -1:
-                parts.append(html.unescape(value[pos:lt]))
-                break
+        skipped = _skip_xml_section(value, lt)
+        if skipped is not None:
             parts.append(html.unescape(value[pos:lt]))
-            parts.append(value[lt + 9 : cdata_end])
-            pos = cdata_end + 3
-        elif value.startswith("<!--", lt):
-            comment_end = value.find("-->", lt + 4)
-            parts.append(html.unescape(value[pos:lt]))
-            if comment_end == -1:
+            if skipped == -1:
                 break
-            pos = comment_end + 3
+            if value.startswith("<![CDATA[", lt):
+                parts.append(value[lt + 9 : skipped - 3])
+            pos = skipped
         else:
             parts.append(html.unescape(value[pos : lt + 1]))
             pos = lt + 1
