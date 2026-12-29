@@ -65,6 +65,50 @@ async def test_sdk_fetch_uses_keywords_and_python_response(workers_stub):
     assert workers_stub.fetch.call_count == 1
 
 
+async def test_cloudflare_fetch_header_only_skips_item_in_comments_and_cdata(workers_stub):
+    chunks = [
+        b"<channel><!-- <it",
+        b"em> --><description><![CDATA[About <item>]]>",
+        b"</description><item><title>Skip</title>",
+    ]
+    reads = iter(chunks)
+
+    class Value:
+        def __init__(self, data):
+            self._data = data
+
+        def to_py(self):
+            return self._data
+
+    class Reader:
+        def __init__(self):
+            self.cancelled = False
+
+        async def read(self):
+            try:
+                return SimpleNamespace(done=False, value=Value(next(reads)))
+            except StopIteration:
+                raise AssertionError("Episode payload must not be consumed") from None
+
+        async def cancel(self):
+            self.cancelled = True
+
+    reader = Reader()
+    response = SimpleNamespace(
+        body=SimpleNamespace(getReader=lambda: reader),
+        status=200,
+        status_text="OK",
+        headers={},
+    )
+    workers_stub.fetch.return_value = response
+    runtime = CloudflareRuntime(SimpleNamespace(), None)
+    result = await runtime.fetch("https://feed.test/rss", proxy=False, header_only=True)
+    assert (
+        result.body == "<channel><!-- <item> --><description><![CDATA[About <item>]]></description>"
+    )
+    assert reader.cancelled is True
+
+
 async def test_container_get_calls_the_container_route(workers_stub):
     response = SimpleNamespace(
         text=AsyncMock(return_value='{"status":"ok","items":[]}'),

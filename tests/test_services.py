@@ -380,6 +380,76 @@ async def test_rss_stops_reading_when_item_tag_spans_multiple_chunks(harness, pa
 
 
 @pytest.mark.parametrize(
+    ("parts", "expected"),
+    [
+        (
+            (b"<channel><!-- <item> template --><description>Channel summary</description><item>",),
+            "Channel summary",
+        ),
+        (
+            (
+                b"<channel><!-- <it",
+                b"em> -",
+                b"-> <description>Channel summary</description><item>",
+            ),
+            "Channel summary",
+        ),
+        (
+            (b"<channel><description><![CDATA[About <item> tags]]></description><item>",),
+            "About <item> tags",
+        ),
+        (
+            (b"<channel><description><![CDATA[About <i", b"tem>]]", b"></description><item>"),
+            "About <item>",
+        ),
+        (
+            (b"<channel><", b"!-- <item> --><description>Channel summary</description><item>"),
+            "Channel summary",
+        ),
+        (
+            (b"<channel><!", b"[CDATA[<item>]]><description>Channel summary</description><item>"),
+            "Channel summary",
+        ),
+    ],
+)
+async def test_rss_skips_item_tags_inside_comments_and_cdata_when_streaming(
+    harness, parts, expected
+):
+    class Feed(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for part in parts:
+                yield part
+            raise AssertionError("Episode payload must not be consumed")
+
+    harness.upstream.return_value = httpx.Response(200, stream=Feed())
+    assert await harness.service.rss_description("https://feed.test/rss") == expected
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            "<rss><channel><!-- <item> example --><description>Show summary</description>"
+            "<item><description>Wrong</description></item></channel></rss>",
+            "Show summary",
+        ),
+        (
+            "<rss><channel><description><![CDATA[Covers <item> syntax]]></description>"
+            "<item><description>Wrong</description></item></channel></rss>",
+            "Covers <item> syntax",
+        ),
+        (
+            "<rss><channel><!-- <item> unclosed <description>Hidden</description>",
+            None,
+        ),
+    ],
+)
+async def test_rss_description_ignores_item_tags_inside_comments_and_cdata(harness, body, expected):
+    harness.upstream.return_value = httpx.Response(200, text=body)
+    assert await harness.service.rss_description("https://feed.test/rss") == expected
+
+
+@pytest.mark.parametrize(
     ("body", "expected"),
     [
         (

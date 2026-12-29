@@ -22,9 +22,72 @@ _ITEM_START = re.compile(r"<item(?=[\s>/])", re.I)
 UPSTREAM_META = ("x-upstream-etag", "x-upstream-last-modified", "x-upstream-max-age")
 
 
+class _ItemScanner:
+    """Incrementally locate the first ``<item`` tag outside XML comments and CDATA."""
+
+    def __init__(self) -> None:
+        self._state = "text"  # "text" | "comment" | "cdata"
+        self._tail = ""
+        self._consumed = 0
+
+    def feed(self, chunk: str, *, final: bool = False) -> int:
+        """Advance with ``chunk`` and return the absolute offset of ``<item``, or -1."""
+        text = self._tail + chunk
+        base = self._consumed - len(self._tail)
+        pos = 0
+        length = len(text)
+        while pos < length:
+            if self._state == "cdata":
+                end = text.find("]]>", pos)
+                if end == -1:
+                    keep = 0 if final else min(2, length - pos)
+                    self._tail = text[length - keep :] if keep else ""
+                    self._consumed = base + length
+                    return -1
+                self._state = "text"
+                pos = end + 3
+            elif self._state == "comment":
+                end = text.find("-->", pos)
+                if end == -1:
+                    keep = 0 if final else min(2, length - pos)
+                    self._tail = text[length - keep :] if keep else ""
+                    self._consumed = base + length
+                    return -1
+                self._state = "text"
+                pos = end + 3
+            else:
+                lt = text.find("<", pos)
+                if lt == -1:
+                    self._tail = ""
+                    self._consumed = base + length
+                    return -1
+                if text.startswith("<![CDATA[", lt):
+                    self._state = "cdata"
+                    pos = lt + 9
+                elif text.startswith("<!--", lt):
+                    self._state = "comment"
+                    pos = lt + 4
+                elif not final and (
+                    ((remaining := length - lt) < 9 and "<![CDATA[".startswith(text[lt:]))
+                    or (remaining < 4 and "<!--".startswith(text[lt:]))
+                    or (remaining <= 5 and text[lt:].lower() == "<item"[:remaining])
+                ):
+                    self._tail = text[lt:]
+                    self._consumed = base + length
+                    return -1
+                elif _ITEM_START.match(text, lt):
+                    return base + lt
+                else:
+                    pos = lt + 1
+        self._tail = ""
+        self._consumed = base + length
+        return -1
+
+
 def rss_header(body: str) -> str:
-    """Return the RSS text before the first ``<item>`` element, including attributed tags."""
-    return _ITEM_START.split(body, 1)[0]
+    """Return the RSS text before the first ``<item>`` element outside comments and CDATA."""
+    idx = _ItemScanner().feed(body, final=True)
+    return body if idx == -1 else body[:idx]
 
 
 @dataclass
@@ -76,17 +139,12 @@ class Runtime:
             async with client.stream("GET", url, headers=request_headers) as response:
                 chunks = []
                 length = 0
-                tail = ""
+                scanner = _ItemScanner() if header_only else None
                 async for chunk in response.aiter_text():
                     chunks.append(chunk)
                     length += len(chunk)
-                    if header_only:
-                        # Keep the last 5 chars so "<item" split across 3+ small
-                        # chunks still matches _ITEM_START, matching CloudflareRuntime.
-                        window = tail + chunk
-                        if _ITEM_START.search(window) or length >= 1_048_576:
-                            break
-                        tail = window[-5:]
+                    if scanner is not None and (scanner.feed(chunk) != -1 or length >= 1_048_576):
+                        break
                 body = "".join(chunks)
                 if header_only:
                     body = rss_header(body)[:1_048_576]
@@ -237,6 +295,7 @@ class CloudflareRuntime(Runtime):
         if header_only and response.body:
             reader = response.body.getReader()
             decoder = codecs.getincrementaldecoder("utf-8")("replace")
+            scanner = _ItemScanner()
             body = ""
             try:
                 while len(body) < 1_048_576:
@@ -245,9 +304,8 @@ class CloudflareRuntime(Runtime):
                         body += decoder.decode(b"", final=True)
                         break
                     decoded = decoder.decode(bytes(chunk.value.to_py()))
-                    start = max(0, len(body) - 5)
                     body += decoded
-                    if _ITEM_START.search(body, start):
+                    if scanner.feed(decoded) != -1:
                         break
             finally:
                 await reader.cancel()
