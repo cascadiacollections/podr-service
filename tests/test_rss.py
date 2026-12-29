@@ -869,6 +869,16 @@ def test_unclosed_angle_brackets_in_a_description_strip_in_linear_time():
         ("Thu, 05 Dec 2024 10:00:00GMT", "2024-12-05T10:00:00Z"),
         ("Thu, 05 Dec 2024 10:00:00UTC", "2024-12-05T10:00:00Z"),
         ("Thu, 05 Dec 2024 10:00:00UT", "2024-12-05T10:00:00Z"),
+        # 12-hour markers directly followed by UTC zone suffixes must not drop AM/PM.
+        ("Thu, 05 Dec 2024 10:00:00 PMZ", "2024-12-05T22:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 AMZ", "2024-12-05T10:00:00Z"),
+        ("Thu, 05 Dec 2024 12:00:00 AMZ", "2024-12-05T00:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 PMGMT", "2024-12-05T22:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 PMUTC", "2024-12-05T22:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 PMUT", "2024-12-05T22:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 PMGMT+02:00", "2024-12-05T20:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00PMZ", "2024-12-05T22:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00pmz", "2024-12-05T22:00:00Z"),
     ],
 )
 def test_common_rfc_822_variants_are_read(date, expected):
