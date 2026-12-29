@@ -494,11 +494,71 @@ async def test_rss_description_with_unclosed_tags_is_linear(harness):
             "<description/><description>After self-closing</description>",
             "After self-closing",
         ),
+        (
+            "<?pi <description>Fake</description>?><description>Real after PI</description>",
+            "Real after PI",
+        ),
     ],
 )
 async def test_rss_description_reads_the_text_not_the_markup(harness, channel, expected):
     harness.upstream.return_value = httpx.Response(200, text=f"<rss><channel>{channel}</channel>")
     assert await harness.service.rss_description("https://feed.test/rss") == expected
+
+
+@pytest.mark.parametrize(
+    ("channel", "expected"),
+    [
+        (
+            "<description><![CDATA[About <item> tags]]></description>",
+            "About <item> tags",
+        ),
+        (
+            "<!-- <item> --><description>After comment item</description>",
+            "After comment item",
+        ),
+        (
+            "<?pi <item> ?><description>After PI item</description>",
+            "After PI item",
+        ),
+    ],
+)
+async def test_rss_description_ignores_item_markers_in_non_element_markup(
+    harness, channel, expected
+):
+    body = (
+        f"<rss><channel>{channel}"
+        "<item><itunes:summary>Episode</itunes:summary></item></channel></rss>"
+    )
+    harness.upstream.return_value = httpx.Response(200, text=body)
+    assert await harness.service.rss_description("https://feed.test/rss") == expected
+
+
+async def test_header_only_fetch_skips_item_markers_split_across_chunks():
+    from podr.runtime import Runtime
+
+    chunks = [
+        b"<rss><channel><!-",
+        b"- <item> -->",
+        b"<description><![CD",
+        b"ATA[About <item> tag]]></description>",
+        b"<it",
+        b"em",
+        b"><title>Episode</title></item>",
+    ]
+
+    class ChunkedStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for chunk in chunks:
+                yield chunk
+
+    async def handler(request):
+        return httpx.Response(200, stream=ChunkedStream())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        result = await Runtime(client=client).fetch("https://feed.test/rss", header_only=True)
+    assert result.body == (
+        "<rss><channel><!-- <item> --><description><![CDATA[About <item> tag]]></description>"
+    )
 
 
 @pytest.mark.parametrize("body", ["<html>Service Unavailable</html>", "", "null", "[1]"])

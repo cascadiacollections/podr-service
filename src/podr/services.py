@@ -35,13 +35,16 @@ def pick(data, keys):
 
 
 def _skip_cdata_or_comment(text: str, pos: int) -> int | None:
-    """If ``pos`` starts CDATA or a comment, return the index past it, or -1 if unclosed."""
+    """If ``pos`` starts CDATA, a comment, or a PI, return the index past it, or -1 if unclosed."""
     if text.startswith("<![CDATA[", pos):
         end = text.find("]]>", pos + 9)
         return -1 if end == -1 else end + 3
     if text.startswith("<!--", pos):
         end = text.find("-->", pos + 4)
         return -1 if end == -1 else end + 3
+    if text.startswith("<?", pos):
+        end = text.find("?>", pos + 2)
+        return -1 if end == -1 else end + 2
     return None
 
 
