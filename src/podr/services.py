@@ -382,9 +382,12 @@ class Podcasts:
             None,
         )
         data = {"related": [], "sourceId": podcast_id, "matchedBy": "genre"}
-        if not source or not source.get("genres"):
+        genres = (source or {}).get("genres") or []
+        genre = next(
+            (name.strip() for name in genres if isinstance(name, str) and name.strip()), ""
+        )
+        if not genre:
             return data, hit
-        genre = source["genres"][0]
         response, search_hit = await self.upstream.get(
             f"{ITUNES}/search?media=podcast&term={quote(genre, safe='')}&limit={limit + 1}",
             TTL_DETAIL,
