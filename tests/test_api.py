@@ -137,7 +137,7 @@ async def test_detail_summary_and_related(harness):
         "kind": "podcast",
         "trackId": 42,
         "trackName": "Podr",
-        "genres": ["Technology"],
+        "genres": ["  ", "Technology"],
         "feedUrl": "https://feed.test/rss",
     }
     episode = {"kind": "podcast-episode", "trackId": 3, "trackName": "Episode"}
@@ -151,6 +151,7 @@ async def test_detail_summary_and_related(harness):
             )
         if request.url.path == "/lookup":
             return httpx.Response(200, json={"resultCount": 2, "results": [podcast, episode]})
+        assert request.url.params["term"] == "Technology"
         return httpx.Response(
             200,
             json={
@@ -190,6 +191,17 @@ async def test_missing_podcast(harness):
     assert response.status_code == 404
     assert response.text == "Podcast not found"
     assert (await harness.client.get("/related?id=42")).json()["related"] == []
+
+
+async def test_related_without_usable_genres_returns_empty_results(harness):
+    podcast = {"wrapperType": "track", "kind": "podcast", "trackId": 42, "genres": [" ", ""]}
+    harness.upstream.return_value = httpx.Response(200, json={"results": [podcast]})
+
+    response = await harness.client.get("/related?id=42")
+
+    assert response.status_code == 200
+    assert response.json() == {"related": [], "sourceId": 42, "matchedBy": "genre"}
+    assert harness.upstream.call_count == 1
 
 
 @pytest.mark.parametrize("path", ["/trending", "/suggest?q=py", "/semantic-search?q=python"])
