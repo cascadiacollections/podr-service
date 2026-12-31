@@ -1078,6 +1078,18 @@ def test_atom_xhtml_text_constructs_are_read():
     ]
 
 
+def test_atom_xhtml_address_keeps_word_boundaries():
+    xml = (
+        b'<feed xmlns="http://www.w3.org/2005/Atom">'
+        b'<entry><id>1</id><summary type="xhtml">'
+        b'<div xmlns="http://www.w3.org/1999/xhtml">'
+        b"Contact<address>Studio <b>2</b></address>Directions"
+        b"</div></summary></entry></feed>"
+    )
+
+    assert parse_feed(xml, 1)["items"][0]["description"] == "Contact Studio 2 Directions"
+
+
 def test_atom_text_construct_types_match_case_insensitively():
     div = '<div xmlns="http://www.w3.org/1999/xhtml">'
     xml = (
