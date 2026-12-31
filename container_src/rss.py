@@ -53,7 +53,7 @@ XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
 _XHTML_BREAKS = {
     f"{{http://www.w3.org/1999/xhtml}}{tag}"
     for tag in (
-        "blockquote br dd div dl dt h1 h2 h3 h4 h5 h6 hr li ol p pre table td th tr ul"
+        "address blockquote br dd div dl dt h1 h2 h3 h4 h5 h6 hr li ol p pre table td th tr ul"
     ).split()
 }
 
