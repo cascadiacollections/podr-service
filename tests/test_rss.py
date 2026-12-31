@@ -443,6 +443,14 @@ def test_rss_channel_uses_itunes_summary_when_description_renders_blank():
     assert parse_feed(xml, 10)["feed"]["description"] == "Show notes"
 
 
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_rss_description_omits_html_attributes_containing_greater_than(quote):
+    notes = f"Read the <a title={quote}Scores > 10{quote}>show notes</a> &amp; credits."
+    xml = rss(item("ep", extra=f"<description><![CDATA[{notes}]]></description>"))
+
+    assert parse_feed(xml, 1)["items"][0]["description"] == "Read the show notes & credits."
+
+
 def test_cdata_and_html_descriptions_become_capped_plain_text():
     body = "<p>Hello &amp; <b>welcome</b></p>" + "x" * 1000
     xml = rss(item("ep", extra=f"<description><![CDATA[{body}]]></description>"))
