@@ -814,6 +814,9 @@ def test_unclosed_angle_brackets_in_a_description_strip_in_linear_time():
         ("5 December 2024", "2024-12-05T12:00:00Z"),
         ("Thurs, 5 Sept 24", "2024-09-05T12:00:00Z"),
         ("Thurs 5 Sept 24", "2024-09-05T12:00:00Z"),
+        # A trailing comment needs a space for email.utils to recognize the named zone.
+        ("Thu, 05 Dec 2024 10:00:00 EST(studio time)", "2024-12-05T15:00:00Z"),
+        ("Thu, 05 Dec 2024 10:00:00 pm pdt(local time)", "2024-12-06T05:00:00Z"),
         # Unchanged
         ("Wed, 15 Jan 2026 12:00:00 -0500", "2026-01-15T17:00:00Z"),
         ("Thu, 05 May 2024 10:00:00 MST", "2024-05-05T17:00:00Z"),

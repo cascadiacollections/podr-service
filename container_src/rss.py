@@ -88,6 +88,7 @@ _UNSPACED_UTC = re.compile(r"(?<=\d:\d{2})(?:GMT|UTC|UT|Z)(?=\s|\(|$)", re.I)
 _NUMERIC_OFFSET = re.compile(
     r"(?:\s+|(?<=\d:\d{2}))([+-])([01]?[0-9]|2[0-3])(?::?([0-5][0-9]))?(?=\s|\(|$)"
 )
+_COMMENT_AFTER_NAMED_ZONE = re.compile(r"(\d:\d{2}\s+[ECMP][SD]T)(?=\()", re.I)
 _DATE_ONLY = re.compile(r"^(?:[A-Za-z]+\.?,?\s+)?(\d{1,2}\s+[A-Za-z]{3}\s+\d{2,4})$")
 _EXPAT_ENCODINGS = {"UTF-8", "UTF-16", "UTF-16BE", "UTF-16LE", "ISO-8859-1", "US-ASCII"}
 # Python codecs that no document is written in. punycode decodes in quadratic
@@ -407,6 +408,8 @@ def _rfc822(value: str) -> str:
     value = _NUMERIC_OFFSET.sub(
         lambda match: f" {match[1]}{int(match[2]):02d}{match[3] or '00'} ", value
     )
+    # email.utils splits on whitespace, otherwise treating EST(comment) as an unknown zone.
+    value = _COMMENT_AFTER_NAMED_ZONE.sub(r"\1 ", value)
     if date_only := _DATE_ONLY.match(value):
         # email.utils only skips nonstandard weekdays when followed by a comma.
         value = date_only[1] + " 12:00:00 +0000"
