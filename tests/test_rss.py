@@ -685,6 +685,18 @@ def test_dates_outside_datetime_range_after_utc_are_kept_as_written(date):
     assert parse_feed(rss(item("a", date=date)), 10)["items"][0]["pubDate"] == date
 
 
+def test_a_year_too_large_for_a_c_long_is_kept_raw_instead_of_failing_the_feed():
+    # email.utils builds the datetime with C longs, so an oversized year raised
+    # OverflowError, which /feed doesn't catch: one bad pubDate made the whole feed a 500.
+    date = "Thu, 05 Dec 99999999999999999999 10:00:00 +0000"
+    xml = rss(item("a", date=date) + item("b", "Mon, 01 Jan 2024 00:00:00 GMT"))
+
+    items = parse_feed(xml, 10)["items"]
+
+    assert [i["guid"] for i in items] == ["b", "a"]
+    assert items[1]["pubDate"] == date
+
+
 @pytest.mark.parametrize(
     ("date", "expected"),
     [
