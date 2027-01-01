@@ -465,6 +465,25 @@ def test_rss_description_strips_unquoted_attributes_containing_quotes(notes, exp
     assert parse_feed(xml, 1)["items"][0]["description"] == expected
 
 
+@pytest.mark.parametrize(
+    ("notes", "expected"),
+    [
+        ("Ap<b>pl</b>e &amp; pear", "Apple & pear"),
+        ("Hel<span title=x>lo</span> there", "Hello there"),
+        ("<p>One</p><p>Two</p>", "One Two"),
+        ("Line one<br>Line two", "Line one Line two"),
+        ("Intro<figure><figcaption>Cap</figcaption></figure>Next", "Intro Cap Next"),
+        ("Intro<details><summary>More</summary>Body</details>", "Intro More Body"),
+        ("Photo<img src=x>credit", "Photo credit"),
+        ("a<h:br/>b", "a b"),
+    ],
+)
+def test_rss_description_inline_tags_do_not_split_words(notes, expected):
+    xml = rss(item("ep", extra=f"<description><![CDATA[{notes}]]></description>"))
+
+    assert parse_feed(xml, 1)["items"][0]["description"] == expected
+
+
 def test_cdata_and_html_descriptions_become_capped_plain_text():
     body = "<p>Hello &amp; <b>welcome</b></p>" + "x" * 1000
     xml = rss(item("ep", extra=f"<description><![CDATA[{body}]]></description>"))

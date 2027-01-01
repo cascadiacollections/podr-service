@@ -58,6 +58,14 @@ _XHTML_BREAKS = {
     ).split()
 }
 
+# HTML tags that format text inside a word or line. Every other tag, including
+# ones not listed anywhere, separates the words around it.
+_INLINE_TAG = re.compile(
+    r"</?(?:[\w.-]+:)?(?:a|abbr|acronym|b|bdi|bdo|big|cite|code|data|del|dfn|em|font|i|ins|kbd"
+    r"|mark|q|s|samp|small|span|strike|strong|sub|sup|time|tt|u|var|wbr)(?=[\s/>])",
+    re.I,
+)
+
 # Only a ">" outside a quoted attribute value ends a tag. Quotes open a value
 # only right after "=", so a stray quote in an unquoted value (title=Bob's) is
 # ordinary text. Keep "<" out of every branch so an incomplete tag cannot scan
@@ -347,8 +355,13 @@ def _url_attr(element, attribute: str, base: str) -> str:
 
 
 def _html_text(value: str) -> str:
-    """Strip markup, decode HTML entities, and collapse whitespace."""
-    return _SPACE.sub(" ", html.unescape(_TAGS.sub(" ", value))).strip()
+    """Strip markup, decode HTML entities, and collapse whitespace.
+
+    Inline formatting tags are dropped so that text around them stays joined:
+    "Ap<b>pl</b>e" is "Apple". Any other tag becomes a word boundary.
+    """
+    stripped = _TAGS.sub(lambda match: "" if _INLINE_TAG.match(match[0]) else " ", value)
+    return _SPACE.sub(" ", html.unescape(stripped)).strip()
 
 
 def _plain(value: str) -> str:
