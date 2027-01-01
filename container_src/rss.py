@@ -58,9 +58,11 @@ _XHTML_BREAKS = {
     ).split()
 }
 
-# Only an unquoted ">" ends a tag. Keep "<" out of every branch so an
-# incomplete tag cannot scan past the next potential opener.
-_TAGS = re.compile(r"""<(?:[^<>"']++|"[^"<]*"|'[^'<]*')*+>""")
+# Only a ">" outside a quoted attribute value ends a tag. Quotes open a value
+# only right after "=", so a stray quote in an unquoted value (title=Bob's) is
+# ordinary text. Keep "<" out of every branch so an incomplete tag cannot scan
+# past the next potential opener.
+_TAGS = re.compile(r"""<(?:[^<>"'=]++|=\s*"[^"<]*"|=\s*'[^'<]*'|[="'])*+>""")
 _DECLARATION = re.compile(
     rb"^(\xef\xbb\xbf)?\s*<\?xml(?=\s)[^>]*?\sencoding\s*=\s*[\"']([^\"']*)[\"']"
 )
