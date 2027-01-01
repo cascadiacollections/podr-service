@@ -435,7 +435,8 @@ def _date(value: str) -> tuple[str, datetime | None]:
         return "", None
     try:
         parsed = parsedate_to_datetime(_rfc822(value))
-    except (TypeError, ValueError, IndexError):
+    # OverflowError: a year too large for a C long, which email.utils passes through.
+    except (TypeError, ValueError, IndexError, OverflowError):
         try:
             # RFC 3339 permits lowercase "z", which fromisoformat rejects.
             iso = value[:-1] + "+00:00" if value.endswith(("Z", "z")) else value
