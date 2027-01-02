@@ -405,10 +405,14 @@ def _atom_description(*elements) -> str:
             or media_type.endswith(("/xml", "+xml"))
         ):
             continue
-        if text := _atom_text(element):
+        # An XHTML media type holds its markup in child elements, as xhtml does.
+        # Without children it is escaped or CDATA HTML, which still needs stripping.
+        xhtml_media = media_type == "application/xhtml+xml" and len(element) > 0
+        text = _xhtml_text(element) if xhtml_media else _atom_text(element)
+        if text:
             # XML has already decoded the entities in plain text and XHTML.
             # Do not interpret their literal text as escaped HTML.
-            if kind in ("text", "xhtml") or media_type == "text/plain":
+            if kind in ("text", "xhtml") or media_type == "text/plain" or xhtml_media:
                 return _SPACE.sub(" ", text).strip()[:DESCRIPTION_LIMIT]
             if description := _plain(text):
                 return description
