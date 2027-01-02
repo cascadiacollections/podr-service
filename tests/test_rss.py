@@ -1141,6 +1141,33 @@ def test_atom_description_fallback_does_not_display_binary_content(media_type, c
     assert parse_feed(xml, 10)["items"][0]["description"] == expected
 
 
+def test_atom_description_reads_xhtml_media_type_children():
+    # An application/xhtml+xml content is markup inside the element, so its
+    # show notes are in the child elements, not in element.text.
+    xml = b"""<feed xmlns="http://www.w3.org/2005/Atom">
+      <entry><id>episode</id>
+        <content type="application/xhtml+xml">
+          <div xmlns="http://www.w3.org/1999/xhtml"><p>Hello</p><p>Tom &amp; Jerry</p></div>
+        </content>
+      </entry>
+    </feed>"""
+
+    assert parse_feed(xml, 10)["items"][0]["description"] == "Hello Tom & Jerry"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"&lt;p&gt;Hi &lt;b&gt;there&lt;/b&gt;&lt;/p&gt;", b"<![CDATA[<p>Hi <b>there</b></p>]]>"],
+)
+def test_atom_description_strips_markup_in_string_only_xhtml_media_type(content):
+    xml = (
+        b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>episode</id>'
+        b'<content type="application/xhtml+xml">' + content + b"</content></entry></feed>"
+    )
+
+    assert parse_feed(xml, 10)["items"][0]["description"] == "Hi there"
+
+
 def test_atom_titles_respect_their_text_type():
     xml = b"""<feed xmlns="http://www.w3.org/2005/Atom">
       <title type="html">The &lt;i&gt;Daily&lt;/i&gt; &amp;amp; Friends</title>
