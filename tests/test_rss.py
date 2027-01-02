@@ -1199,3 +1199,82 @@ def test_atom_text_construct_types_match_case_insensitively():
         "upper-xhtml": ("Ep one", "Notes <tag> &copy;"),
         "upper-html": ("Ep two", ""),
     }
+
+
+@pytest.mark.parametrize(
+    "image_attrs",
+    [
+        'url="cover.jpg" type="image/jpeg"',
+        'url="cover.png" type="IMAGE/PNG"',
+        'url="cover.jpg" medium="image"',
+    ],
+)
+def test_rss_skips_image_enclosures_when_choosing_episode_audio(image_attrs):
+    xml = rss(
+        item(
+            "ep",
+            "Mon, 01 Jan 2024 00:00:00 GMT",
+            f'<enclosure {image_attrs} length="10"/>'
+            '<enclosure url="ep.mp3" type="audio/mpeg" length="999"/>',
+        )
+    )
+
+    episode = parse_feed(xml, 10, "https://feeds.example/show/rss")["items"][0]
+
+    assert episode["enclosure"] == {
+        "link": "https://feeds.example/show/ep.mp3",
+        "type": "audio/mpeg",
+        "length": "999",
+        "duration": "",
+    }
+    assert episode["guid"] == "ep"
+
+
+def test_rss_image_only_enclosure_is_not_episode_audio():
+    xml = rss(
+        item(
+            "ep",
+            "Mon, 01 Jan 2024 00:00:00 GMT",
+            '<enclosure url="cover.jpg" type="image/jpeg" length="10"/>',
+        )
+    )
+
+    episode = parse_feed(xml, 10, "https://feeds.example/show/rss")["items"][0]
+
+    assert episode["enclosure"] == {"link": "", "type": "", "length": "", "duration": ""}
+    assert episode["guid"] == "ep"
+
+
+@pytest.mark.parametrize("media_type", ["audio/mpeg", "VIDEO/MP4"])
+def test_rss_audio_or_video_type_outranks_image_medium(media_type):
+    xml = rss(
+        item(
+            "ep",
+            "Mon, 01 Jan 2024 00:00:00 GMT",
+            f'<enclosure url="ep.bin" type="{media_type}" medium="image" length="999"/>',
+        )
+    )
+
+    episode = parse_feed(xml, 10, "https://feeds.example/show/rss")["items"][0]
+
+    assert episode["enclosure"]["link"] == "https://feeds.example/show/ep.bin"
+
+
+@pytest.mark.parametrize(
+    "enclosures",
+    [
+        '<enclosure url="cover.jpg" type="image/jpeg"/><enclosure url="ep.mp3" type="audio/mpeg"/>',
+        '<enclosure url="cover.jpg" type="image/jpeg"/>',
+    ],
+)
+def test_rss_guid_fallback_is_unchanged_for_image_enclosures(enclosures):
+    # Clients key saved state by guid, so choosing other audio must not re-key.
+    xml = (
+        "<rss><channel><title>Show</title><item><title>Ep</title>"
+        f"{enclosures}</item></channel></rss>"
+    ).encode()
+
+    episode = parse_feed(xml, 10, "https://feeds.example/show/rss")["items"][0]
+
+    assert episode["guid"] == "https://feeds.example/show/cover.jpg"
+    assert not episode["enclosure"]["link"].endswith("cover.jpg")
