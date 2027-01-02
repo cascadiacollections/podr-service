@@ -71,7 +71,10 @@ _INLINE_TAG = re.compile(
 # only right after "=", so a stray quote in an unquoted value (title=Bob's) is
 # ordinary text. Keep "<" out of every branch so an incomplete tag cannot scan
 # past the next potential opener.
-_TAGS = re.compile(r"""<(?=/?[A-Za-z]|[!?])(?:[^<>"'=]++|=\s*"[^"<]*"|=\s*'[^'<]*'|[="'])*+>""")
+# Match only the opener of a comment; its closing delimiter is not a tag end.
+_TAGS = re.compile(
+    r"""<!--|<(?=/?[A-Za-z]|[!?])(?:[^<>"'=]++|=\s*"[^"<]*"|=\s*'[^'<]*'|[="'])*+>"""
+)
 _DECLARATION = re.compile(
     rb"^(\xef\xbb\xbf)?\s*<\?xml(?=\s)[^>]*?\sencoding\s*=\s*[\"']([^\"']*)[\"']"
 )
@@ -358,11 +361,24 @@ def _url_attr(element, attribute: str, base: str) -> str:
 def _html_text(value: str) -> str:
     """Strip markup, decode HTML entities, and collapse whitespace.
 
-    Inline formatting tags are dropped so that text around them stays joined:
-    "Ap<b>pl</b>e" is "Apple". Any other tag becomes a word boundary.
+    Comments and inline formatting tags are dropped so that text around them
+    stays joined: "Ap<b>pl</b>e" is "Apple". Other tags become word boundaries.
     """
-    stripped = _TAGS.sub(lambda match: "" if _INLINE_TAG.match(match[0]) else " ", value)
-    return _SPACE.sub(" ", html.unescape(stripped)).strip()
+    parts: list[str] = []
+    pos = 0
+    while match := _TAGS.search(value, pos):
+        parts.append(value[pos : match.start()])
+        pos = match.end()
+        if match[0] == "<!--":
+            end = value.find("-->", pos)
+            if end == -1:
+                break  # An unclosed HTML comment runs to the end of the text.
+            pos = end + 3
+        elif not _INLINE_TAG.match(match[0]):
+            parts.append(" ")
+    else:
+        parts.append(value[pos:])
+    return _SPACE.sub(" ", html.unescape("".join(parts))).strip()
 
 
 def _plain(value: str) -> str:

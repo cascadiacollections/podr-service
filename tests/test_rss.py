@@ -497,6 +497,20 @@ def test_rss_description_preserves_comparisons_as_text(notes):
     assert parse_feed(xml, 1)["items"][0]["description"] == "Scores: 2 < 3 and 5 > 4."
 
 
+@pytest.mark.parametrize(
+    ("notes", "expected"),
+    [
+        ("Ap<!-- editorial <b>draft</b>\n> note -->ple &amp; pear", "Apple & pear"),
+        ("First <!-- draft -->section<!-- note --> ends.", "First section ends."),
+        ("Show notes<!-- unfinished <b>draft</b>", "Show notes"),
+    ],
+)
+def test_rss_description_omits_html_comments(notes, expected):
+    xml = rss(item("ep", extra=f"<description><![CDATA[{notes}]]></description>"))
+
+    assert parse_feed(xml, 1)["items"][0]["description"] == expected
+
+
 def test_cdata_and_html_descriptions_become_capped_plain_text():
     body = "<p>Hello &amp; <b>welcome</b></p>" + "x" * 1000
     xml = rss(item("ep", extra=f"<description><![CDATA[{body}]]></description>"))
