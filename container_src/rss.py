@@ -510,6 +510,12 @@ def _is_media_image(candidate) -> bool:
     return medium == "image" or media_type.startswith("image/")
 
 
+def _is_artwork_enclosure(candidate) -> bool:
+    # An explicit audio or video type outranks a mislabeled medium.
+    media_type = candidate.get("type", "").strip().lower()
+    return _is_media_image(candidate) and not media_type.startswith(("audio/", "video/"))
+
+
 def _rss_enclosures(item, base: str):
     # Preserve priority: RSS enclosures, then direct Media RSS content.
     for candidate in item.iterfind("enclosure"):
@@ -530,8 +536,13 @@ def _rss_enclosures(item, base: str):
 
 
 def _rss_item(item, base: str) -> dict:
-    source, audio = None, ""
+    source, audio, guid_url = None, "", ""
     for candidate, url in _rss_enclosures(item, base):
+        # The guid fallback still counts artwork: clients key saved state by it,
+        # so existing episodes must not be re-keyed.
+        guid_url = guid_url or url
+        if candidate.tag == "enclosure" and _is_artwork_enclosure(candidate):
+            continue
         if source is None:
             source = candidate
         if url:
@@ -550,7 +561,7 @@ def _rss_item(item, base: str) -> dict:
         "title": _text(item, "title") or _text(item, f"{ITUNES}title"),
         "pubDate": published,
         "link": link,
-        "guid": _text(item, "guid") or audio or link,
+        "guid": _text(item, "guid") or guid_url or link,
         "author": _text(item, f"{ITUNES}author") or _text(item, "author"),
         "thumbnail": _url_attr(item.find(f"{ITUNES}image"), "href", base),
         "description": _rss_description(
