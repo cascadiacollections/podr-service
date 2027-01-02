@@ -1122,6 +1122,25 @@ def test_atom_description_uses_content_when_html_summary_renders_blank():
     assert parse_feed(xml, 10)["items"][0]["description"] == "Episode notes"
 
 
+@pytest.mark.parametrize(
+    ("media_type", "content", "expected"),
+    [
+        ("audio/mpeg", "SUQz", ""),
+        ("Application/Octet-Stream; name=notes.bin", "AAEC", ""),
+        ("Text/HTML; charset=utf-8", "&lt;p&gt;Episode notes&lt;/p&gt;", "Episode notes"),
+    ],
+)
+def test_atom_description_fallback_does_not_display_binary_content(media_type, content, expected):
+    xml = f"""<feed xmlns="http://www.w3.org/2005/Atom">
+      <entry><id>episode</id>
+        <summary type="html">&lt;p&gt;&amp;nbsp;&lt;/p&gt;</summary>
+        <content type="{media_type}">{content}</content>
+      </entry>
+    </feed>""".encode()
+
+    assert parse_feed(xml, 10)["items"][0]["description"] == expected
+
+
 def test_atom_titles_respect_their_text_type():
     xml = b"""<feed xmlns="http://www.w3.org/2005/Atom">
       <title type="html">The &lt;i&gt;Daily&lt;/i&gt; &amp;amp; Friends</title>

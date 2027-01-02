@@ -394,11 +394,20 @@ def _atom_title(element) -> str:
 
 def _atom_description(*elements) -> str:
     for element in elements:
+        if element is None:
+            continue
+        kind = _atom_type(element)
+        media_type = kind.partition(";")[0].strip()
+        # RFC 4287 §4.1.3.3: other inline content is base64, not show notes.
+        if element.tag == f"{ATOM}content" and not (
+            kind in ("text", "html", "xhtml")
+            or media_type.startswith("text/")
+            or media_type.endswith(("/xml", "+xml"))
+        ):
+            continue
         if text := _atom_text(element):
             # XML has already decoded the entities in plain text and XHTML.
             # Do not interpret their literal text as escaped HTML.
-            kind = _atom_type(element)
-            media_type = kind.partition(";")[0].strip()
             if kind in ("text", "xhtml") or media_type == "text/plain":
                 return _SPACE.sub(" ", text).strip()[:DESCRIPTION_LIMIT]
             if description := _plain(text):
