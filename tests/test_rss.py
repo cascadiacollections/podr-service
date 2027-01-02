@@ -126,6 +126,7 @@ def test_rss_uses_grouped_audio_only_as_a_fallback(preferred, expected_url, expe
         '<item xmlns:media="http://search.yahoo.com/mrss/">'
         '<media:group xml:base="groups/">'
         '<media:content url="cover.jpg" type="image/jpeg"/>'
+        '<media:content url="mislabeled.jpg" type="IMAGE/JPEG" medium="audio"/>'
         '<media:content medium="audio" url="   "/>'
         '<media:content xml:base="audio/" url="episode.mp3" type="audio/mpeg"/>'
         "</media:group>"

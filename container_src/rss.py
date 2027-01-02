@@ -540,10 +540,12 @@ def _rss_enclosures(item, base: str):
     for group in item.iterfind(f"{MEDIA}group"):
         group_base = _base(group, base)
         for candidate in group.iterfind(f"{MEDIA}content"):
-            # Groups can also contain artwork; only consider identified audio.
-            is_audio = candidate.get("medium", "").strip().lower() == "audio" or candidate.get(
-                "type", ""
-            ).strip().lower().startswith("audio/")
+            # Artwork with an image MIME type is not audio, even if mislabeled.
+            media_type = candidate.get("type", "").strip().lower()
+            is_audio = media_type.startswith("audio/") or (
+                not media_type.startswith("image/")
+                and candidate.get("medium", "").strip().lower() == "audio"
+            )
             if is_audio and (url := _url_attr(candidate, "url", group_base)):
                 yield candidate, url
 
